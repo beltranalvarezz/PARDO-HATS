@@ -612,7 +612,7 @@ async function iniciar() {
         n.el.style.width = "";
         n.el.classList.remove("derecha");
         const ancho = n.el.offsetWidth;
-        lx = Math.min(w - ancho - 24, Math.max(24, sx - ancho / 2));
+        lx = n.ancla === anclas.dentro ? w - ancho - 48 : Math.min(w - ancho - 24, Math.max(24, sx - ancho / 2));  // dentro, a un lado de la cinta central
         ly = h - 30 - n.el.offsetHeight;
         d = `M${sx} ${sy} L${sx} ${ly - 14}`;
         largo = Math.abs(ly - 14 - sy);

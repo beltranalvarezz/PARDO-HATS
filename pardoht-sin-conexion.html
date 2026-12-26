@@ -186,9 +186,9 @@ body.bloqueado { overflow: hidden; }
 /* Primeros planos: la gorra llena la pantalla y la nota necesita fondo para leerse */
 .nota.encima::before {
   content: ""; position: absolute; inset: -14px -18px; z-index: -1; border-radius: 10px;
-  background: rgba(12,6,9,.72); backdrop-filter: blur(8px);
+  background: rgba(12,6,9,.92); backdrop-filter: blur(8px);
 }
-.intro--claro .nota.encima::before { background: rgba(245,243,240,.86); }
+.intro--claro .nota.encima::before { background: rgba(245,243,240,.95); }
 
 /* Cierre de la intro */
 .intro__final {
@@ -6026,7 +6026,7 @@ async function iniciar() {
         n.el.style.width = "";
         n.el.classList.remove("derecha");
         const ancho = n.el.offsetWidth;
-        lx = Math.min(w - ancho - 24, Math.max(24, sx - ancho / 2));
+        lx = n.ancla === anclas.dentro ? w - ancho - 48 : Math.min(w - ancho - 24, Math.max(24, sx - ancho / 2));  // dentro, a un lado de la cinta central
         ly = h - 30 - n.el.offsetHeight;
         d = `M${sx} ${sy} L${sx} ${ly - 14}`;
         largo = Math.abs(ly - 14 - sy);

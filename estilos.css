@@ -149,9 +149,9 @@ body.bloqueado { overflow: hidden; }
 /* Primeros planos: la gorra llena la pantalla y la nota necesita fondo para leerse */
 .nota.encima::before {
   content: ""; position: absolute; inset: -14px -18px; z-index: -1; border-radius: 10px;
-  background: rgba(12,6,9,.72); backdrop-filter: blur(8px);
+  background: rgba(12,6,9,.92); backdrop-filter: blur(8px);
 }
-.intro--claro .nota.encima::before { background: rgba(245,243,240,.86); }
+.intro--claro .nota.encima::before { background: rgba(245,243,240,.95); }
 
 /* Cierre de la intro */
 .intro__final {
