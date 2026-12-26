@@ -8,6 +8,7 @@ const pegajoso = document.querySelector("#introPegajoso");
 const lienzo = document.querySelector("#lienzo3d");
 const frase = document.querySelector("#introFrase");
 const foco = document.querySelector("#introFoco");
+const sombra = document.querySelector("#introSombra");
 const final = document.querySelector("#introFinal");
 const desliza = document.querySelector("#introDesliza");
 const cuenta = document.querySelector("#introCuenta");
@@ -638,6 +639,20 @@ async function iniciar() {
     }
   }
 
+  // Con la gorra negra, el fondo se oscurece detrás del «PARDO» mientras se enseña la rejilla, y sigue a la gorra
+  function pintarSombra(p, w, h) {
+    const o = suave((p - 0.45) / 0.05) * (1 - suave((p - 0.585) / 0.035));
+    sombra.style.opacity = o;
+    if (!o) return;
+    const v = gorra.localToWorld(tmp.copy(anclas.rejilla.pos));
+    const unidad = h / (2 * Math.tan(camara.fov * Math.PI / 360) * camara.position.distanceTo(v));  // píxeles que mide 1 en la gorra
+    v.project(camara);
+    sombra.style.setProperty("--x", `${(v.x + 1) / 2 * w}px`);
+    sombra.style.setProperty("--y", `${(1 - v.y) / 2 * h}px`);
+    sombra.style.setProperty("--rx", `${unidad * 1.12}px`);
+    sombra.style.setProperty("--ry", `${unidad * 0.85}px`);
+  }
+
   /* ---------- Oclusión ambiental: sombras de contacto en uniones y pliegues ---------- */
   let composer = null;
   if (POST) {
@@ -848,6 +863,7 @@ async function iniciar() {
     if (!lienzo.clientWidth || !lienzo.clientHeight) return;
     if (composer) composer.render(); else renderer.render(escena, camara);
     pintarNotas(p, lienzo.clientWidth, lienzo.clientHeight);
+    pintarSombra(p, lienzo.clientWidth, lienzo.clientHeight);
   }
 
   bucle();

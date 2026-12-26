@@ -103,6 +103,13 @@ body.bloqueado { overflow: hidden; }
   position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none;
   background: radial-gradient(circle at 50% 50%, rgba(232,166,196,.24) 0%, rgba(10,4,7,.55) 30%, rgba(5,2,4,.97) 62%);
 }
+/* Sombra detrás del «PARDO» de la rejilla: solo con la gorra negra, porque el bordado es blanco y el fondo claro */
+.intro__sombra {
+  position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none; display: none;
+  background: radial-gradient(ellipse var(--rx, 400px) var(--ry, 300px) at var(--x, 50%) var(--y, 50%),
+    rgba(58,52,51,.86) 0%, rgba(58,52,51,.8) 40%, rgba(58,52,51,.42) 68%, rgba(58,52,51,.12) 88%, rgba(58,52,51,0) 100%);
+}
+.intro--claro .intro__sombra { display: block; }
 #lienzo3d { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; opacity: 0; cursor: grab; }
 #lienzo3d.arrastrando { cursor: grabbing; }
 .intro__pegajoso { touch-action: pan-y; }
@@ -195,7 +202,7 @@ body.bloqueado { overflow: hidden; }
 .intro--simple { height: auto; }
 .intro--simple .intro__pegajoso { position: relative; top: 0; }
 .intro--simple .nota, .intro--simple .intro__lineas, .intro--simple .intro__progreso,
-.intro--simple .intro__desliza, .intro--simple .intro__final, .intro--simple .intro__foco { display: none; }
+.intro--simple .intro__desliza, .intro--simple .intro__final, .intro--simple .intro__foco, .intro--simple .intro__sombra { display: none; }
 .intro--simple .intro__frase { justify-content: flex-start; padding-top: 8vh; }
 .intro--simple .intro__simple { display: block; position: absolute; z-index: 2; left: 50%; bottom: 8%; width: min(560px, 80%); transform: translateX(-50%); }
 
