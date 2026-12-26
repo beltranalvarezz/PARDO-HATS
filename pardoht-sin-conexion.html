@@ -6026,6 +6026,7 @@ async function iniciar() {
         // Nota abajo, línea vertical desde el punto; deja sitio al círculo "-10%" si está a la vista
         const reserva = document.querySelector("#descuentoFlotante")?.hidden === false ? 66 : 0;
         n.el.style.width = `${w - 32 - reserva}px`;
+        n.el.classList.remove("derecha");  // puede venir de la vista ancha al girar el móvil
         lx = 16 + reserva;
         ly = h - 30 - n.el.offsetHeight;
         d = `M${sx} ${sy} L${sx} ${ly - 14}`;
