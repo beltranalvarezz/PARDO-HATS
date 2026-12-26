@@ -1,7 +1,11 @@
 /* ===== PardoHT ===== */
 
-// Fecha del próximo drop (cuenta atrás)
-const FECHA_DROP = new Date("2026-11-20T20:00:00");
+// Fecha del próximo drop (cuenta atrás), en hora de España. Al llegar a cero, la cuenta atrás se esconde sola.
+const FECHA_DROP = new Date("2026-11-20T20:00:00+01:00");
+
+// Servicio que guarda los emails (Brevo, Mailchimp…): dirección que recibe { email, origen } por POST.
+// Mientras esté vacía no se enseñan ni el acceso anticipado ni la ventana del 10%: pedirían un email que se pierde.
+const EMAILS_URL = "";
 
 // Nombre del modelo: provisional hasta que la marca lo decida (se cambia solo aquí)
 const NOMBRE_MODELO = "GORRA PARDOHT";
@@ -67,6 +71,7 @@ const NOMBRES_VISTA = ["Frontal", "Lateral", "Rejilla", "Interior"];
 const vistas = Object.fromEntries(PRODUCTOS.map((p) => [p.id, p.fotos.map((f, i) => ({
   nombre: NOMBRES_VISTA[i],
   html: `<img src="img/fotos/${f}.webp" width="1400" height="1400" alt="${p.nombre} ${p.color} — ${NOMBRES_VISTA[i].toLowerCase()}" loading="lazy">`,
+  mini: `<img src="img/fotos/mini/${f}.webp" width="240" height="240" alt="" loading="lazy">`,
 }))]));
 let vistaActiva = 0;
 
@@ -75,7 +80,7 @@ function pintarGaleria() {
   vistaActiva = Math.min(vistaActiva, lista.length - 1);
   $("#galeriaPrincipal").innerHTML = lista[vistaActiva].html;
   $("#galeriaMiniaturas").innerHTML = lista.length > 1 ? lista.map((v, i) =>
-    `<button class="miniatura ${i === vistaActiva ? "activa" : ""}" data-i="${i}" aria-label="Vista ${v.nombre}">${v.html}</button>`).join("") : "";
+    `<button class="miniatura ${i === vistaActiva ? "activa" : ""}" data-i="${i}" aria-label="Vista ${v.nombre}" aria-pressed="${i === vistaActiva}">${v.mini}</button>`).join("") : "";
 }
 
 $("#galeriaMiniaturas").addEventListener("click", (e) => {
@@ -83,6 +88,7 @@ $("#galeriaMiniaturas").addEventListener("click", (e) => {
   if (!m) return;
   vistaActiva = +m.dataset.i;
   pintarGaleria();
+  $("#galeriaMiniaturas").children[vistaActiva]?.focus();  // al repintar no se pierde el foco del teclado
 });
 
 // Zoom: con ratón, la foto se amplía siguiendo el cursor
@@ -117,7 +123,10 @@ function elegirColor(id) {
   // Fondo de la intro: lila con la rosa, gris claro con la negra
   $("#intro").classList.toggle("intro--claro", id === "negro");
   $("#colorNombre").textContent = p.color;
-  document.querySelectorAll("[data-color]").forEach((b) => b.classList.toggle("activo", b.dataset.color === id));
+  document.querySelectorAll("[data-color]").forEach((b) => {
+    b.classList.toggle("activo", b.dataset.color === id);
+    b.setAttribute("aria-pressed", b.dataset.color === id);
+  });
   pintarGaleria();
   dispatchEvent(new CustomEvent("colorpardo", { detail: p }));
 }
@@ -148,7 +157,15 @@ const otroColor = (id) => PRODUCTOS.find((p) => p.id !== id);
 
 /* ---------- Carrito ---------- */
 let carrito = {};
-try { carrito = JSON.parse(localStorage.getItem("pardoht-carrito")) || {}; } catch (e) { carrito = {}; }
+try { 
+  // Solo valen colores que existen, cantidades enteras y, entre todos, el máximo por pedido
+  const guardado = JSON.parse(localStorage.getItem("pardoht-carrito")) || {};
+  let hueco = MAX_CARRITO;
+  for (const { id } of PRODUCTOS) {
+    const n = Math.min(hueco, Math.floor(guardado[id]));
+    if (n > 0) { carrito[id] = n; hueco -= n; }
+  }
+} catch (e) { carrito = {}; }
 
 function guardar() {
   try { localStorage.setItem("pardoht-carrito", JSON.stringify(carrito)); } catch (e) { /* sin almacenamiento */ }
@@ -227,7 +244,7 @@ function pintarCarrito() {
   $("#carritoLista").innerHTML = ids.length ? ids.map((id) => {
     const p = porId(id);
     return `<div class="linea">
-      <div class="linea__img">${vistas[id][0].html.replace(' loading="lazy"', "")}</div>
+      <div class="linea__img">${vistas[id][0].mini}</div>
       <div>
         <h4>${p.nombre}</h4>
         <p>${p.color} · ${euros(p.precio)}</p>
@@ -245,7 +262,7 @@ function tarjetaOferta(ids, unidades) {
   if (ids.length !== 1 || ofertaRechazada || unidades >= MAX_CARRITO) return "";
   const otro = otroColor(ids[0]), extra = precioDeLaSiguiente(unidades), la = FEMENINO[otro.id];
   return `<div class="upsell">
-    <div class="upsell__img">${vistas[otro.id][0].html.replace(' loading="lazy"', "")}</div>
+    <div class="upsell__img">${vistas[otro.id][0].mini}</div>
     <div class="upsell__texto">
       <p class="upsell__titulo">¿Y la ${la}?</p>
       <p>${unidades === 1 ? `Por <b>${euros(extra)}</b> más te llevas las dos` : `Añádela por solo <b>${euros(extra)}</b>`} · <em>Ahorras ${euros(otro.precio - extra)}</em></p>
@@ -269,8 +286,20 @@ $("#carritoLista").addEventListener("click", (e) => {
   }
 });
 
-function abrirCarrito() { $("#carrito").classList.add("abierto"); mostrarCapa(true); }
-function cerrarCarrito() { $("#carrito").classList.remove("abierto"); mostrarCapa(false); }
+// Cerrado queda "inert": fuera de la pantalla no se puede llegar a sus botones con el tabulador
+let focoAntes = null;
+function abrirCarrito() {
+  focoAntes = document.activeElement;
+  $("#carrito").inert = false;
+  $("#carrito").classList.add("abierto"); mostrarCapa(true);
+  $("#cerrarCarrito").focus({ preventScroll: true });
+}
+function cerrarCarrito() {
+  if (!$("#carrito").classList.contains("abierto")) return;
+  $("#carrito").classList.remove("abierto"); mostrarCapa(false);
+  $("#carrito").inert = true;
+  focoAntes?.focus({ preventScroll: true });
+}
 function mostrarCapa(si) {
   $("#capa").classList.toggle("visible", si);
   document.body.classList.toggle("bloqueado", si);
@@ -283,7 +312,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("#bienvenida").hidden) cerrarBienvenida(); else cerrarCarrito();
 });
-$("#btnPagar").addEventListener("click", () => aviso("El pago se conectará en el siguiente paso"));
+$("#btnPagar").addEventListener("click", () => aviso("Todavía no se puede comprar. Abrimos pronto: síguenos en @pardoht"));
 
 /* ---------- Avisos y formulario ---------- */
 let temporizador;
@@ -292,12 +321,23 @@ function aviso(texto) {
   t.textContent = texto;
   t.classList.add("visible");
   clearTimeout(temporizador);
-  temporizador = setTimeout(() => t.classList.remove("visible"), 2200);
+  temporizador = setTimeout(() => t.classList.remove("visible"), Math.max(2200, texto.length * 65));
 }
 
 const abiertaEn = Date.now();
+// Devuelve true solo si el servicio confirma que ha guardado el email
+async function guardarEmail(email, origen) {
+  try {
+    const r = await fetch(EMAILS_URL, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, origen }),
+    });
+    return r.ok;
+  } catch (e) { return false; }
+}
+$(".acceso").hidden = !EMAILS_URL;
+
 const EMAIL_VALIDO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-$("#formAcceso").addEventListener("submit", (e) => {
+$("#formAcceso").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target, email = $("#accesoEmail").value.trim();
   const error = (texto) => { $("#accesoError").textContent = texto; form.classList.toggle("error", !!texto); };
@@ -309,7 +349,7 @@ $("#formAcceso").addEventListener("submit", (e) => {
   if (!EMAIL_VALIDO.test(email)) return error("Ese email no parece correcto. Revisa que tenga @ y dominio.");
   if (!$("#accesoAcepto").checked) return error("Tienes que aceptar la política de privacidad.");
   error("");
-  // Aquí se conectará el servicio de emails (Brevo, Mailchimp…), que es quien guarda la lista de verdad
+  if (!await guardarEmail(email, "acceso")) return error("No hemos podido apuntarte. Prueba otra vez.");
   form.hidden = true;
   $("#accesoOk").hidden = false;
 });
@@ -370,7 +410,7 @@ const guardarDescuento = (v) => { try { localStorage.setItem("pardoht-descuento"
 
 // El botón "-10%" se queda abajo a la izquierda si se rechaza; se esconde mientras está el aviso de cookies
 function ponerFlotante() {
-  $("#descuentoFlotante").hidden = leerDescuento() !== "cerrado" || !$("#bienvenida").hidden || !$("#avisoCookies").hidden;
+  $("#descuentoFlotante").hidden = !EMAILS_URL || leerDescuento() !== "cerrado" || !$("#bienvenida").hidden || !$("#avisoCookies").hidden;
 }
 function abrirBienvenida() {
   $("#bienvenida").hidden = false;
@@ -389,7 +429,7 @@ $("#cerrarBienvenida").addEventListener("click", cerrarBienvenida);
 $("#bienvenida").addEventListener("click", (e) => { if (e.target === e.currentTarget) cerrarBienvenida(); });
 $("#descuentoFlotante").addEventListener("click", abrirBienvenida);
 
-$("#formDescuento").addEventListener("submit", (e) => {
+$("#formDescuento").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target, email = $("#descuentoEmail").value.trim();
   const error = (texto) => { $("#descuentoError").textContent = texto; };
@@ -403,7 +443,8 @@ $("#formDescuento").addEventListener("submit", (e) => {
   if (!email) return error("Please enter your email.");
   if (!EMAIL_VALIDO.test(email)) return error("That email doesn't look right.");
   error("");
-  // Aquí se conectará el servicio de emails (Brevo, Mailchimp…), que guarda la lista y envía el 10% por correo
+  // El servicio guarda la lista y envía el 10% por correo
+  if (!await guardarEmail(email, "descuento")) return error("Something went wrong. Please try again.");
   exito();
 });
 $("#descuentoEmail").addEventListener("input", () => { $("#descuentoError").textContent = ""; });
@@ -411,7 +452,9 @@ $("#seguirViendo").addEventListener("click", cerrarBienvenida);
 
 /* ---------- Cuenta atrás ---------- */
 function cuentaAtras() {
-  const resto = Math.max(0, FECHA_DROP - new Date());
+  const resto = FECHA_DROP - new Date();
+  $("#introCuenta").hidden = !(resto > 0);
+  if (!(resto > 0)) return;
   const v = { d: resto / 864e5, h: (resto / 36e5) % 24, m: (resto / 6e4) % 60, s: (resto / 1e3) % 60 };
   document.querySelectorAll("#cuenta b").forEach((b) => {
     b.textContent = String(Math.floor(v[b.dataset.u])).padStart(2, "0");
@@ -431,7 +474,7 @@ setInterval(cuentaAtras, 1000);
 // si se cierra, durante esa visita queda solo el círculo "-10%" para volver a abrirla
 let vistaEnEstaVisita = false;
 try { vistaEnEstaVisita = sessionStorage.getItem("pardoht-bienvenida") === "vista"; } catch (e) { /* sin almacenamiento */ }
-if (leerDescuento() !== "suscrito" && !vistaEnEstaVisita) {
+if (EMAILS_URL && leerDescuento() !== "suscrito" && !vistaEnEstaVisita) {
   try { sessionStorage.setItem("pardoht-bienvenida", "vista"); } catch (e) { /* sin almacenamiento */ }
   setTimeout(abrirBienvenida, 600);
 } else avisoCookiesSiFalta();

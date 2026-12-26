@@ -7,6 +7,7 @@ Web de la marca de gorras PardoHT: intro en 3D que vuela alrededor y dentro de l
 - `estilos.css` — estilos.
 - `script.js` — catálogo (nombre, precio, colores, fotos), galería, carrito y cuenta atrás.
 - `intro3d.js` — gorra 3D (Three.js) y el recorrido de cámara del scroll.
+- `prueba-3d.html`, `prueba3d.js` — página de prueba vieja (30 oct), pendiente de quitar.
 - `img/` — logo, fotos de producto (`img/fotos/`, en WebP para la web y JPG de respaldo), favicons (`img/favicon/`) e imagen para redes (`og-pardoht.jpg`).
 - `privacidad.html`, `condiciones.html` y `legal.js` — páginas legales (borradores) y su script.
 - `404.html` — página de error propia (GitHub Pages la usa sola).
@@ -18,7 +19,9 @@ Web de la marca de gorras PardoHT: intro en 3D que vuela alrededor y dentro de l
 - Precios por pack (2 = 63,40 €, 3 = 89,70 €, 4 = 113,40 €, cada gorra extra 28,33 €): `PACKS` y `EXTRA_DESDE_4` en `script.js`. Hay que configurar el mismo descuento en la tienda que cobre. Máximo 15 gorras por pedido (`MAX_CARRITO`; en la ficha se pueden elegir hasta 99 con `MAX_SELECTOR`, pero al carrito solo entran 15); el aviso "Añade 1 más y te sale a…" sale hasta llegar a 15.
 - Envío (4,95 € con una gorra, gratis desde 2): `ENVIO` y `ENVIO_GRATIS_DESDE` en `script.js`; el precio también sale en `condiciones.html` y en la ficha ("Envíos y devoluciones"). La tienda que cobre tiene que aplicar la misma regla. El "AHORRAS" de cada pack ya cuenta los 4,95 € del envío gratis.
 - Con un solo color en el carrito se ofrece el otro al precio de pack; si el cliente pulsa "No, gracias" no vuelve a salir en esa visita.
-- Fecha del próximo drop: `FECHA_DROP` en `script.js`.
+- Fecha del próximo drop: `FECHA_DROP` en `script.js`. Al llegar a cero, la cuenta atrás se esconde sola; vuelve a salir al poner una fecha futura.
+- Emails (acceso anticipado y ventana del 10%): están escondidos mientras `EMAILS_URL` esté vacía en `script.js`, porque no hay servicio que los guarde. Al ponerla, vuelven a salir solos.
+- Fotos nuevas: además de `img/fotos/`, hacer la miniatura de 240 px en `img/fotos/mini/` con el mismo nombre (la usan la galería y el carrito).
 - Recorrido de la cámara: lista `RUTA` en `intro3d.js`.
 
 ## Verla en local
@@ -39,7 +42,8 @@ python herramientas/generar-sin-conexion.py
 - La dirección supuesta es `https://beltranalvarezz.github.io/PARDO-HATS/` (en `index.html`, `robots.txt`, `sitemap.xml` y las páginas legales). Si hay dominio propio, cambiarla ahí.
 - En GitHub → Settings → Pages: publicar desde `main` y marcar **Enforce HTTPS**.
 - Analítica: poner el dominio de Plausible o el ID de GA4 en `ANALITICA` (`script.js`). Solo se carga si el visitante acepta las cookies.
-- Conectar el formulario de acceso anticipado a un servicio de emails (Brevo, Mailchimp…).
+- Conectar un servicio de emails y poner su dirección en `EMAILS_URL`. Nunca meter ahí una clave: el código es público.
+- Decidir quién paga las devoluciones: la ficha dice «gratuitas» y `condiciones.html` lo tiene sin rellenar.
 
 ## Pendiente
 - Conectar el pago (Shopify o Stripe).

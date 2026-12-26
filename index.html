@@ -28,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;700;800;900&family=Dancing+Script:wght@600&family=Pinyon+Script&family=Sacramento&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=23">
+  <link rel="stylesheet" href="estilos.css?v=24">
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -70,7 +70,7 @@
     <!-- Intro 3D (intro3d.js): frase → gorra en el centro → gira mostrando detalles -->
     <section class="intro" id="intro">
       <div class="intro__pegajoso" id="introPegajoso">
-        <div class="intro__cuenta" id="introCuenta">
+        <div class="intro__cuenta" id="introCuenta" hidden>
           <p>PRÓXIMO DROP</p>
           <div class="cuenta" id="cuenta">
             <div><b data-u="d">00</b><span>Días</span></div>
@@ -145,7 +145,7 @@
         <div class="producto__compra">
           <div class="cantidad cantidad--grande">
             <button id="menos" aria-label="Quitar una">−</button>
-            <span id="cantidad">1</span>
+            <span id="cantidad" aria-live="polite">1</span>
             <button id="mas" aria-label="Añadir una">+</button>
           </div>
           <button class="boton boton--oscuro" id="anadir">AÑADIR AL CARRITO</button>
@@ -185,7 +185,7 @@
     </section>
 
     <!-- Próximo drop + acceso anticipado -->
-    <section class="acceso" data-aparece>
+    <section class="acceso" data-aparece hidden>
       <p class="acceso__mini">STOCK LIMITADO — NO RESTOCK</p>
       <h2>ACCESO ANTICIPADO</h2>
       <form class="acceso__form" id="formAcceso" novalidate>
@@ -237,7 +237,7 @@
 
   <!-- Carrito -->
   <div class="capa" id="capa"></div>
-  <aside class="carrito" id="carrito" aria-label="Carrito">
+  <aside class="carrito" id="carrito" role="dialog" aria-label="Carrito" inert>
     <div class="carrito__cabeza">
       <h3>CARRITO</h3>
       <button class="icono" id="cerrarCarrito" aria-label="Cerrar carrito">
@@ -258,7 +258,7 @@
     </div>
   </aside>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
 
   <!-- Aviso de cookies: solo la analítica necesita permiso; el carrito es técnico -->
   <div class="cookies" id="avisoCookies" role="dialog" aria-labelledby="cookiesTitulo" hidden>
@@ -301,7 +301,7 @@
   </div>
   <button type="button" class="descuento-flotante" id="descuentoFlotante" aria-label="Get 10% off" hidden>-10%</button>
 
-  <script src="script.js?v=22"></script>
+  <script src="script.js?v=23"></script>
   <script type="module" src="intro3d.js?v=23"></script>
 </body>
 </html>

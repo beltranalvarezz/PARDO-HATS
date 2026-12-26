@@ -37,13 +37,14 @@ leer = lambda f: (P / f).read_text(encoding="utf-8")
 
 
 def dato(ruta):
-    tipo = mimetypes.guess_type(str(ruta))[0]
+    tipo = mimetypes.guess_type(str(ruta))[0] or f"image/{Path(ruta).suffix[1:]}"  # Windows no siempre conoce webp
     return f"data:{tipo};base64," + base64.b64encode((P / ruta).read_bytes()).decode()
 
 
 usadas = ["img/logo-blanco.png", "img/logo-negro.png", "img/logo-rosa.png", "img/texturas/pelo-detalle.png",
           "img/favicon/icono-192.png", "img/favicon/apple-touch-icon.png", "img/bienvenida-rosa.webp"] + \
-         [f"img/fotos/{c}-{n}.webp" for c in ("rosa", "negro") for n in range(1, 5)]
+         [f"img/fotos/{c}-{n}.webp" for c in ("rosa", "negro") for n in range(1, 5)] + \
+         [f"img/fotos/mini/{c}-{n}.webp" for c in ("rosa", "negro") for n in range(1, 5)]
 imagenes = {r: dato(r) for r in usadas}
 
 # --- Tipografías: solo los alfabetos latinos, incrustadas en base64 ---
@@ -69,7 +70,8 @@ for url, g in grupos.items():
 # --- JS: rutas de imágenes y Three.js empaquetado en lugar del CDN ---
 script = leer("script.js")
 for a, b in [('<image href="img/logo-${p.logo}.png"', '<image href="${window.__IMG["img/logo-" + p.logo + ".png"]}"'),
-             ('<img src="img/fotos/${f}.webp"', '<img src="${window.__IMG["img/fotos/" + f + ".webp"]}"')]:
+             ('<img src="img/fotos/${f}.webp"', '<img src="${window.__IMG["img/fotos/" + f + ".webp"]}"'),
+             ('<img src="img/fotos/mini/${f}.webp"', '<img src="${window.__IMG["img/fotos/mini/" + f + ".webp"]}"')]:
     assert a in script, f"script.js ha cambiado: no encuentro {a}"
     script = script.replace(a, b)
 

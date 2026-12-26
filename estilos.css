@@ -425,7 +425,7 @@ body.bloqueado { overflow: hidden; }
 
 
 .toast {
-  position: fixed; z-index: 100; left: 50%; bottom: 26px;
+  position: fixed; z-index: 100; left: 50%; bottom: 26px; width: max-content; max-width: calc(100vw - 32px); text-align: center;
   padding: 13px 22px; background: var(--negro); color: var(--blanco);
   font-size: 13px; font-weight: 700;
   opacity: 0; transform: translate(-50%, 10px); transition: opacity .25s, transform .25s; pointer-events: none;
@@ -436,6 +436,15 @@ body.bloqueado { overflow: hidden; }
 [data-aparece] { opacity: 0; transform: translateY(40px); transition: opacity .9s ease, transform .9s cubic-bezier(.2,.8,.2,1); }
 [data-aparece].visto { opacity: 1; transform: none; }
 .producto__info[data-aparece] { transition-delay: .12s; }
+
+/* ----- Teclado y personas sensibles al movimiento ----- */
+:focus-visible { outline: 2px solid var(--rosa-oscuro); outline-offset: 3px; }
+.intro :focus-visible, .pie :focus-visible, .manifiesto :focus-visible { outline-color: var(--rosa); }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .aviso__pista, .intro__desliza span, .intro__lineas .onda { animation: none; }
+  [data-aparece] { transform: none; transition: none; opacity: 1; }
+}
 
 /* ----- Responsive ----- */
 @media (max-width: 900px) {

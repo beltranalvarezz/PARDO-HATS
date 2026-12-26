@@ -1,1 +1,7 @@
 herramientas/.cache/
+# No es de la web: que nunca acabe en el repositorio público
+otros-proyectos/
+Lista de tareas.pdf
+*.pdf
+node_modules/
+.env*
