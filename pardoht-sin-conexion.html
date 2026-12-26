@@ -183,6 +183,12 @@ body.bloqueado { overflow: hidden; }
 .nota b { display: block; font-family: var(--fuente); font-size: 24px; font-weight: 800; letter-spacing: .01em; line-height: 1.15; margin-bottom: 6px; }
 .nota small { display: block; font-size: 12px; line-height: 1.5; letter-spacing: .02em; opacity: .7; }
 .nota.derecha { text-align: right; }
+/* Primeros planos: la gorra llena la pantalla y la nota necesita fondo para leerse */
+.nota.encima::before {
+  content: ""; position: absolute; inset: -14px -18px; z-index: -1; border-radius: 10px;
+  background: rgba(12,6,9,.72); backdrop-filter: blur(8px);
+}
+.intro--claro .nota.encima::before { background: rgba(245,243,240,.86); }
 
 /* Cierre de la intro */
 .intro__final {
@@ -5950,14 +5956,52 @@ async function iniciar() {
   const enMundo = new THREE.Vector3(), normalMundo = new THREE.Vector3(), haciaCamara = new THREE.Vector3();
   const giroMundo = new THREE.Quaternion();
 
+  // Dónde va cada nota para no pisar la gorra: se mira qué ancho ocupa la gorra mientras la nota está a la vista
+  // y se elige el lado con hueco. Si no cabe en ninguno (primeros planos), la nota lleva un fondo para que se lea.
+  const puntosGorra = ["frente", "visera", "rejilla", "boton"].flatMap((nombre) => {
+    const pos = pieza[nombre].attributes.position, paso = Math.ceil(pos.count / 260);
+    return Array.from({ length: Math.floor(pos.count / paso) }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i * paso).multiplyScalar(1.05));
+  });
+  let sitios = null;
+  function buscarSitios(w, h) {
+    const cam = camara.clone(), v = new THREE.Vector3(), c = new THREE.Vector3(), m = new THREE.Vector3();
+    cam.fov = 30; cam.updateProjectionMatrix();
+    const enPantalla = (q) => { v.copy(q).add(gorra.position).project(cam); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h, v.z]; };
+    const margen = Math.max(24, w * 0.05);
+    sitios = notas.map((n) => {
+      if (n.el.dataset.ancla === "dentro") return { lado: 1, encima: true };
+      const ancho = n.el.offsetWidth, alto = n.el.offsetHeight;
+      let izq = w, der = w, abajo = h, cerca = 0;
+      for (const k of [0.25, 0.5, 0.75]) {
+        encuadre(n.desde + (n.hasta - n.desde) * k, c, m);
+        cam.position.copy(c); cam.lookAt(m); cam.updateMatrixWorld();
+        const [sx, sy] = enPantalla(n.ancla.pos);
+        const ly = Math.min(h - 170, Math.max(24, sy - 90));
+        cerca += sx - w / 2;
+        for (const q of puntosGorra) {
+          const [x, y, z] = enPantalla(q);
+          if (z > 1) continue;
+          abajo = Math.min(abajo, h - y);
+          if (y > ly - 20 && y < ly + alto + 20) { izq = Math.min(izq, x); der = Math.min(der, w - x); }
+        }
+      }
+      if (estrecho) return { encima: abajo < alto + 40 };
+      const cabe = (libre) => libre > margen + ancho + 20;
+      const prefiere = cerca >= 0 ? 1 : -1, libre = { 1: der, [-1]: izq };
+      const lado = cabe(libre[prefiere]) ? prefiere : libre[1] > libre[-1] ? 1 : -1;
+      return { lado, encima: !cabe(libre[lado]) };
+    });
+  }
+
   function pintarNotas(p, w, h) {
+    if (!sitios) buscarSitios(w, h);
     gorra.getWorldQuaternion(giroMundo);
-    for (const n of notas) {
+    for (const [i, n] of notas.entries()) {
       enMundo.copy(n.ancla.pos);
       gorra.localToWorld(enMundo);
       normalMundo.copy(n.ancla.normal).applyQuaternion(giroMundo);
       haciaCamara.copy(camara.position).sub(enMundo).normalize();
-      const deCara = suave((normalMundo.dot(haciaCamara) - 0.05) / 0.25);
+      const deCara = n.ancla === anclas.dentro ? 1 : suave((normalMundo.dot(haciaCamara) - 0.05) / 0.25);
       const o = Math.min(suave((p - n.desde) / 0.03), 1 - suave((p - n.hasta + 0.03) / 0.03)) * deCara;
 
       n.el.style.opacity = o;
@@ -5967,6 +6011,7 @@ async function iniciar() {
       const v = enMundo.clone().project(camara);
       const sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
       let d, lx, ly, largo;
+      n.el.classList.toggle("encima", !movil && sitios[i].encima);
 
       if (movil) {
         // Nota abajo, línea vertical desde el punto; deja sitio al círculo "-10%" si está a la vista
@@ -5976,9 +6021,19 @@ async function iniciar() {
         ly = h - 30 - n.el.offsetHeight;
         d = `M${sx} ${sy} L${sx} ${ly - 14}`;
         largo = Math.abs(ly - 14 - sy);
+      } else if (estrecho) {
+        // Ventana estrecha: a los lados no hay sitio, la nota va debajo de la gorra, a la altura del punto
+        n.el.style.width = "";
+        n.el.classList.remove("derecha");
+        const ancho = n.el.offsetWidth;
+        lx = Math.min(w - ancho - 24, Math.max(24, sx - ancho / 2));
+        ly = h - 30 - n.el.offsetHeight;
+        d = `M${sx} ${sy} L${sx} ${ly - 14}`;
+        largo = Math.abs(ly - 14 - sy);
       } else {
-        // Nota en la columna lateral del lado más cercano, fuera de la gorra
-        const lado = sx >= w / 2 ? 1 : -1;
+        // Nota en la columna del lado donde hay hueco, fuera de la gorra
+        n.el.style.width = "";
+        const lado = sitios[i].lado;
         const ancho = n.el.offsetWidth, margen = Math.max(24, w * 0.05);
         n.el.classList.toggle("derecha", lado < 0);
         lx = lado > 0 ? w - margen - ancho : margen;
@@ -6024,7 +6079,7 @@ async function iniciar() {
   }
 
   /* ---------- Tamaño ---------- */
-  let movil = false;
+  let movil = false, estrecho = false;
   function ajustar() {
     const w = lienzo.clientWidth, h = lienzo.clientHeight;
     if (!w || !h) return;  // aún sin medidas (pestaña oculta o en carga)
@@ -6033,6 +6088,8 @@ async function iniciar() {
     camara.aspect = w / h;
     camara.updateProjectionMatrix();
     movil = w / h < 0.8;
+    estrecho = !movil && w / h < 1.5;
+    sitios = null;
   }
   addEventListener("resize", ajustar);
   new ResizeObserver(ajustar).observe(lienzo);
@@ -6088,6 +6145,23 @@ async function iniciar() {
     return (i + f) / (RUTA.length - 1);
   }
 
+  // Posición de la cámara y punto al que mira, ya ajustados a la forma de la ventana.
+  // Devuelve cuánto se aleja de la gorra: 0 dentro o pegado, 1 fuera.
+  const brazo = new THREE.Vector3();
+  function encuadre(p, cam, mira) {
+    const u = enRuta(p);
+    curvaCamara.getPoint(u, cam);
+    curvaMira.getPoint(u, mira);
+    const lejos = suave((cam.distanceTo(mira) - 1.6) / 1.5);
+    // En ventanas estrechas la cámara se aparta, y si las notas van debajo, la gorra sube para dejarles sitio
+    const aparta = movil ? 0.6 : Math.max(0, 1.8 - camara.aspect) * 0.9;
+    const baja = movil ? 0.4 : estrecho ? 0.4 * (1 - suave((p - 0.935) / 0.03)) * suave((p - 0.24) / 0.08) : 0;
+    brazo.subVectors(cam, mira).multiplyScalar(1 + aparta * lejos);
+    mira.y -= baja * lejos;
+    cam.copy(mira).add(brazo);
+    return lejos;
+  }
+
   const posCam = curvaCamara.getPoint(0), mira = curvaMira.getPoint(0);
   const objCam = new THREE.Vector3(), objMira = new THREE.Vector3(), tmp = new THREE.Vector3();
   const reloj = new THREE.Clock();
@@ -6110,7 +6184,7 @@ async function iniciar() {
     previa = 0;
     if (media > 26 && rebajas < 3) { previa = media; rebajas++; densidad(0.6); }
   }
-  let pAnterior = 0, inclina = 0;
+  let tAnterior = 0, pAnterior = 0, inclina = 0;
 
   function bucle() {
     requestAnimationFrame(bucle);
@@ -6120,29 +6194,22 @@ async function iniciar() {
     const t = reloj.getElapsedTime();
 
     // Cámara sobre la ruta, suavizada
-    const u = enRuta(p);
-    curvaCamara.getPoint(u, objCam);
-    curvaMira.getPoint(u, objMira);
-    const lejos = suave((objCam.distanceTo(objMira) - 1.6) / 1.5);  // 0 dentro o pegado, 1 fuera
-    // En ventanas estrechas la cámara se aparta un poco para que las notas no pisen la gorra
-    const estrecha = Math.max(0, 1.8 - camara.aspect) * 0.9;
-    if (!movil && estrecha) objCam.sub(objMira).multiplyScalar(1 + estrecha * lejos).add(objMira);
-    if (movil) {
-      tmp.subVectors(objCam, objMira).multiplyScalar(1 + 0.6 * lejos);
-      objMira.y -= 0.4 * lejos;
-      objCam.copy(objMira).add(tmp);
-    }
-    posCam.lerp(objCam, 0.09);
-    mira.lerp(objMira, 0.09);
+    const lejos = encuadre(p, objCam, objMira);
+    // Por tiempo y no por fotograma: en un aparato lento la cámara llega igual de rápido
+    const cuadros = Math.min(0.25, t - tAnterior) * 60;  // cuántos fotogramas de 1/60 s han pasado
+    const sigue = 1 - Math.pow(0.91, cuadros);
+    tAnterior = t;
+    posCam.lerp(objCam, sigue);
+    mira.lerp(objMira, sigue);
     camara.position.copy(posCam);
     camara.lookAt(mira);
 
     // Giro: arrastre con inercia; al final gira solo, durante el vuelo vuelve a su sitio
     if (!arrastrando) {
-      girado += velGiro;
-      velGiro *= 0.94;
-      if (p > 0.95 && giroAuto) girado += 0.004;
-      else girado += (Math.round(girado / (Math.PI * 2)) * Math.PI * 2 - girado) * 0.03;
+      girado += velGiro * cuadros;
+      velGiro *= Math.pow(0.94, cuadros);
+      if (p > 0.95 && giroAuto) girado += 0.004 * cuadros;
+      else girado += (Math.round(girado / (Math.PI * 2)) * Math.PI * 2 - girado) * (1 - Math.pow(0.97, cuadros));
     }
     giro.rotation.y = girado;
 

@@ -146,6 +146,12 @@ body.bloqueado { overflow: hidden; }
 .nota b { display: block; font-family: var(--fuente); font-size: 24px; font-weight: 800; letter-spacing: .01em; line-height: 1.15; margin-bottom: 6px; }
 .nota small { display: block; font-size: 12px; line-height: 1.5; letter-spacing: .02em; opacity: .7; }
 .nota.derecha { text-align: right; }
+/* Primeros planos: la gorra llena la pantalla y la nota necesita fondo para leerse */
+.nota.encima::before {
+  content: ""; position: absolute; inset: -14px -18px; z-index: -1; border-radius: 10px;
+  background: rgba(12,6,9,.72); backdrop-filter: blur(8px);
+}
+.intro--claro .nota.encima::before { background: rgba(245,243,240,.86); }
 
 /* Cierre de la intro */
 .intro__final {
