@@ -100,6 +100,13 @@ async function iniciar() {
   luzInterior.position.set(0, 0.0, -0.3);
   escena.add(luz, contraluz, linterna, luzInterior, new THREE.HemisphereLight(0xffffff, 0x4a2a3a, 0.7));
 
+  // Recortes suaves (pelo, rejilla, bordados): el borde se reparte entre las muestras y el alfa nunca baja donde hay algo detrás
+  const BORDE = {
+    alphaToCoverage: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
+    blendEquationAlpha: THREE.MaxEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+  };
+
   /* ---------- Texturas dibujadas en canvas ---------- */
   const textura = (w, h, dibuja) => {
     const c = document.createElement("canvas");
@@ -198,7 +205,7 @@ async function iniciar() {
     x.putImageData(img, 0, 0);
   });
   texPelo.wrapS = texPelo.wrapT = THREE.RepeatWrapping;
-  texPelo.repeat.set(3, 1.5);
+  texPelo.repeat.set(2.4, 0.9);
 
   // Tono del pelo: zonas algo más claras y oscuras, peinadas hacia abajo
   const vetas = ruidoSuave(24);
@@ -329,7 +336,7 @@ async function iniciar() {
   }
   const materialBordado = (t, relieve) => new THREE.MeshPhysicalMaterial({
     map: t.puntadas, bumpMap: t.altura, bumpScale: 4,  // el relieve sombrea los bordes de cada letra
-    alphaMap: t.silueta, alphaTest: 0.5,
+    alphaMap: t.silueta, alphaTest: 0.5, ...BORDE,
     displacementMap: t.altura, displacementScale: relieve,
     roughness: 0.5, specularIntensity: 0.6, sheen: 0.5, sheenRoughness: 0.3,
     anisotropy: 0.8, anisotropyRotation: Math.PI / 4,  // brillo alargado del hilo satinado
@@ -379,7 +386,7 @@ async function iniciar() {
   const forro = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.BackSide });
   const rejilla = new THREE.MeshStandardMaterial({
     map: mapaRejilla, alphaMap: alfaRejilla, alphaTest: 0.5,
-    roughness: 0.75, side: THREE.DoubleSide,
+    roughness: 0.75, side: THREE.DoubleSide, ...BORDE,
   });
   // Rejilla con grosor: segunda capa interior algo más oscura
   const rejillaInterior = rejilla.clone();
@@ -411,7 +418,7 @@ async function iniciar() {
   const CAPAS = 40, LARGO_PELO = 0.13;
   const materialPelo = (f) => new THREE.MeshPhysicalMaterial({
     map: texDetalle, alphaMap: texPelo, alphaTest: 0.05 + 0.88 * f,
-    roughness: 1, sheen: f, sheenRoughness: 0.38, envMapIntensity: 0.35,
+    roughness: 1, sheen: f, sheenRoughness: 0.38, envMapIntensity: 0.35, ...BORDE,
   });
   // Mechones: hacia dónde se tuerce cada zona de pelo (dos ruidos suaves en rojo y verde)
   const torcido = ruidoSuave(16), torcido2 = ruidoSuave(16);
@@ -429,6 +436,10 @@ async function iniciar() {
   // Cada capa desplaza un poco las hebras: cuanto más alta, más se inclinan (peinadas hacia "peinado") y más
   // se tuercen según su mechón. En el frontal, además, el logo está grabado: el pelo no pasa de la altura
   // que marca relieveLogo y en el fondo del surco queda en sombra.
+  // El borde de cada hebra: una transición corta y fija
+  const CORTE = `
+  diffuseColor.a = clamp((diffuseColor.a - alphaTest) / 0.12, 0.0, 1.0);
+  if (diffuseColor.a < 0.12) discard;`;
   const peinar = (m, f, peinado, conLogo) => {
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, {
@@ -440,20 +451,23 @@ async function iniciar() {
         sh.fragmentShader
           .replace("#include <alphamap_fragment>", `
   vec2 mechon = texture2D(mapaFlujo, vUvPelo * vec2(6.0, 3.0)).rg - 0.5;
-  diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv + alturaCapa * alturaCapa * (peinado + mechon * 1.6) * 0.03).g;`)
+  diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv + alturaCapa * alturaCapa * (peinado + mechon * 0.9) * 0.08).g;
+  // Cada hebra con su tono: unas más claras y otras en sombra, para que se lean sueltas
+  float hebra = texture2D(alphaMap, vAlphaMapUv + alturaCapa * alturaCapa * (peinado + mechon * 0.9) * 0.08 + 0.37).g;
+  diffuseColor.rgb *= 0.55 + 0.9 * hebra;`)
           .replace("#include <alphatest_fragment>", conLogo ? `
   // Cada capa cae un poco (position.y): el hueco se busca algo más abajo para que coincida con el bordado
   float relieve = texture2D(relieveLogo, vUvPelo - vec2(0.0, 0.026 * alturaCapa * alturaCapa)).r;
   if (alturaCapa > relieve) diffuseColor.a = 0.0;
   diffuseColor.rgb *= 0.5 + 0.5 * smoothstep(0.05, 0.75, relieve);
-#include <alphatest_fragment>` : "#include <alphatest_fragment>");
+${CORTE}` : CORTE);
     };
     m.customProgramCacheKey = () => (conLogo ? "pelo-frente" : "pelo-visera");
     return m;
   };
   // En el frontal el pelo cae hacia abajo (v baja); en la visera, hacia la punta (v sube)
   const pelos = Array.from({ length: CAPAS }, (_, k) => { const f = (k + 1) / CAPAS; return { f, m: peinar(materialPelo(f), f, [0.15, 1], true) }; });
-  const pelosVisera = pelos.map(({ f }) => ({ f, m: peinar(materialPelo(f), f, [0, -1], false) }));
+  const pelosVisera = pelos.map(({ f }) => ({ f, m: peinar(materialPelo(f), f, [0, -1.6], false) }));
 
   function pintar(p) {
     const pelo = new THREE.Color(p.hex);
@@ -503,7 +517,7 @@ async function iniciar() {
   for (const { f, m } of pelos) {
     const capa = new THREE.Mesh(casco(1 + LARGO_PELO * f, ...tramoFrente), m);
     capa.position.y = -0.03 * f * f;  // el pelo cae, peinado hacia abajo
-    capa.receiveShadow = true;
+    capa.receiveShadow = true; capa.userData.pelo = true;
     copa.add(capa);
     capasPelo.push({ capa, f });
   }
@@ -573,7 +587,7 @@ async function iniciar() {
   for (const { f, m } of pelosVisera) {
     const capa = new THREE.Mesh(geoVisera, m);
     capa.position.y = LARGO_PELO * 0.75 * f;
-    capa.receiveShadow = true;
+    capa.receiveShadow = true; capa.userData.pelo = true;
     gorra.add(capa);
   }
 
@@ -693,14 +707,26 @@ async function iniciar() {
   let composer = null;
   if (POST) {
     const [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] = POST;
-    composer = new EffectComposer(renderer);
+    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));  // 4 muestras: bordes suaves
     composer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     composer.addPass(new RenderPass(escena, camara));
     const ao = new GTAOPass(escena, camara, 1, 1);
     ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1.2, samples: 16 });
     ao.blendIntensity = 0.85;
+    // El pelo no entra en el cálculo de sombras de contacto: son 80 capas que se dibujaban dos veces
+    const ver = ao.overrideVisibility.bind(ao), dejar = ao.restoreVisibility.bind(ao);
+    ao.overrideVisibility = () => { ver(); escena.traverse((o) => { if (o.userData.pelo) { o.userData.v = o.visible; o.visible = false; } }); };
+    ao.restoreVisibility = () => { dejar(); escena.traverse((o) => { if (o.userData.pelo) o.visible = o.userData.v; }); };
     composer.addPass(ao);
-    composer.addPass(new OutputPass());
+    const salida = new OutputPass();
+    // El lienzo es transparente: en los bordes suavizados hay que corregir el tono sin el alfa y volver a aplicarlo;
+    // si no, el contorno queda más claro que la gorra y se ve dentado.
+    const sh = salida.material;
+    const antes = "gl_FragColor = texture2D( tDiffuse, vUv );", alfa = "float alfa = max(gl_FragColor.a, 1e-4);";
+    if (!sh.fragmentShader.includes(antes)) console.warn("OutputPass ha cambiado");
+    sh.fragmentShader = sh.fragmentShader.replace(antes, `${antes} ${alfa} gl_FragColor.rgb /= alfa;`)
+      .replace(/}\s*$/, "gl_FragColor.rgb *= min(alfa, 1.0); }");
+    composer.addPass(salida);
   }
 
   /* ---------- Tamaño ---------- */
@@ -784,6 +810,9 @@ async function iniciar() {
     curvaCamara.getPoint(u, objCam);
     curvaMira.getPoint(u, objMira);
     const lejos = suave((objCam.distanceTo(objMira) - 1.6) / 1.5);  // 0 dentro o pegado, 1 fuera
+    // En ventanas estrechas la cámara se aparta un poco para que las notas no pisen la gorra
+    const estrecha = Math.max(0, 1.8 - camara.aspect) * 0.9;
+    if (!movil && estrecha) objCam.sub(objMira).multiplyScalar(1 + estrecha * lejos).add(objMira);
     if (movil) {
       tmp.subVectors(objCam, objMira).multiplyScalar(1 + 0.6 * lejos);
       objMira.y -= 0.4 * lejos;
