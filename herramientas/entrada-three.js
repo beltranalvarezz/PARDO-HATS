@@ -5,4 +5,6 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-window.__PARDO = { THREE, RoomEnvironment, POST: [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] };
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+window.__PARDO = { THREE, RoomEnvironment, GLTFLoader, MeshoptDecoder, POST: [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] };

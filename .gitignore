@@ -6,3 +6,6 @@ Lista de tareas.pdf
 node_modules/
 .env*
 Comparativa*.jpg
+# Se regeneran con herramientas/gorra_blender.py
+3d/gorra-cruda.glb
+3d/*.blend*

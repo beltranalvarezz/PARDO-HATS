@@ -41,11 +41,12 @@ def dato(ruta):
     return f"data:{tipo};base64," + base64.b64encode((P / ruta).read_bytes()).decode()
 
 
-usadas = ["img/logo-blanco.png", "img/logo-negro.png", "img/logo-rosa.png", "img/texturas/pelo-detalle.png",
+usadas = ["img/logo-blanco.png", "img/logo-negro.png", "img/logo-rosa.png",
           "img/favicon/icono-192.png", "img/favicon/apple-touch-icon.png", "img/bienvenida-rosa.webp"] + \
          [f"img/fotos/{c}-{n}.webp" for c in ("rosa", "negro") for n in range(1, 5)] + \
          [f"img/fotos/mini/{c}-{n}.webp" for c in ("rosa", "negro") for n in range(1, 5)]
 imagenes = {r: dato(r) for r in usadas}
+gorra = "data:model/gltf-binary;base64," + base64.b64encode((P / "3d/gorra.glb").read_bytes()).decode()  # modelo 3D
 
 # --- Tipografías: solo los alfabetos latinos, incrustadas en base64 ---
 css_fuentes = (B / "fuentes.css").read_text(encoding="utf-8")
@@ -82,7 +83,11 @@ intro = intro.replace('({ RoomEnvironment } = await import("three/addons/environ
 intro, n = re.subn(r"POST = await Promise\.all\(\[.*?\]\)\.catch\(\(\) => null\);", "POST = window.__PARDO.POST;", intro, flags=re.S)
 assert n == 1, "no encontré la carga del postproceso"
 intro = intro.replace('cargar("img/logo-blanco.png")', 'cargar(window.__IMG["img/logo-blanco.png"])')
-intro = intro.replace('loadAsync("img/texturas/pelo-detalle.png")', 'loadAsync(window.__IMG["img/texturas/pelo-detalle.png"])')
+for a, b in [('({ GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"));', "({ GLTFLoader } = window.__PARDO);"),
+             ('({ MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js"));', "({ MeshoptDecoder } = window.__PARDO);"),
+             ('loadAsync("3d/gorra.glb")', f'loadAsync("{gorra}")')]:
+    assert a in intro, f"intro3d.js ha cambiado: no encuentro {a}"
+    intro = intro.replace(a, b)
 assert "await import(" not in intro and not re.search(r'\("img/', intro), "quedan cargas externas en intro3d.js"
 
 seguro = lambda js: js.replace("</script", "<\\/script")

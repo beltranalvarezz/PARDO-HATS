@@ -52,10 +52,12 @@ function modoSimple() {
   document.querySelector("#introSimple").innerHTML = gorraSVG(porId(colorActivo));
 }
 
-let THREE, RoomEnvironment, POST;
+let THREE, RoomEnvironment, GLTFLoader, MeshoptDecoder, POST;
 try {
   THREE = await import("three");
   ({ RoomEnvironment } = await import("three/addons/environments/RoomEnvironment.js"));
+  ({ GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js"));
+  ({ MeshoptDecoder } = await import("three/addons/libs/meshopt_decoder.module.js"));
   // Postproceso (oclusión ambiental); si no carga, la intro funciona igual sin él
   POST = await Promise.all([
     import("three/addons/postprocessing/EffectComposer.js"),
@@ -129,41 +131,20 @@ async function iniciar() {
 
   const linea = (x, x1, y1, x2, y2) => { x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke(); };
 
-  // Trucker: frontal alto de pelo (150°) y el resto de rejilla, como la gorra real
-  const FRENTE = (150 * Math.PI) / 180;
-  const ALTO = 1.07;  // copa de camionero, algo más alta que una gorra normal
-  // Deforma la media esfera: laterales más rectos, frontal adelantado y casi vertical, trasera algo más baja.
-  // La base (y = 0) y la punta no se mueven, así visera, badana y cierre siguen encajando.
-  const forma = (x, y, z) => {
-    const delante = Math.max(0, z), medio = y * (1 - y);
-    return [
-      x * (1 + 0.12 * medio),
-      Math.pow(Math.max(0, y), 0.8) * (1 + 0.1 * z),
-      z * (1 + 0.4 * delante * medio),
-    ];
-  };
-  const deformar = (g, r) => {
-    const pos = g.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const [x, y, z] = forma(pos.getX(i) / r, pos.getY(i) / r, pos.getZ(i) / r);
-      pos.setXYZ(i, x * r, y * r, z * r);
-    }
-    g.computeVertexNormals();
-    return g;
-  };
-  const casco = (r, inicio, largo) => deformar(new THREE.SphereGeometry(r, 96, 48, inicio, largo, 0, Math.PI / 2), r);
-  // Trozo de copa centrado en (phi, theta), en grados; muy subdividido para poder darle relieve
-  const rad = (g) => (g * Math.PI) / 180;
-  const parche = (r, phi, ancho, theta, alto) =>
-    deformar(new THREE.SphereGeometry(r, 256, 160, rad(phi - ancho / 2), rad(ancho), rad(theta - alto / 2), rad(alto)), r);
-  // Punto de la copa (en coordenadas de la gorra) a partir de la vuelta y la altura, en grados
-  const enCopa = (phi, theta, r = 1) => {
-    const f = (phi * Math.PI) / 180, t = (theta * Math.PI) / 180;
-    const [x, y, z] = forma(-Math.cos(f) * Math.sin(t), Math.cos(t), Math.sin(f) * Math.sin(t));
-    return new THREE.Vector3(x * r, y * r * ALTO, z * r * 1.08);
-  };
-  const tramoFrente = [Math.PI / 2 - FRENTE / 2, FRENTE];
-  const tramoRejilla = [Math.PI / 2 + FRENTE / 2, Math.PI * 2 - FRENTE];
+  // Modelo hecho en Blender (herramientas/gorra_blender.py): ya viene en las medidas de la escena, con la copa de radio 1
+  const modelo = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("3d/gorra.glb");
+  const pieza = {};
+  modelo.scene.updateMatrixWorld(true);
+  modelo.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    // El archivo va comprimido: aquí se deshace la escala y todo queda en coordenadas de la gorra
+    const g = o.geometry, pos = g.attributes.position;
+    const nueva = new Float32Array(pos.count * 3), v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).toArray(nueva, i * 3);
+    g.setAttribute("position", new THREE.BufferAttribute(nueva, 3));
+    g.computeBoundingSphere(); g.computeBoundingBox();
+    pieza[o.name] = g;
+  });
 
   // Fuentes del bordado "PARDO" y de la cinta interior
   if (document.fonts) {
@@ -173,120 +154,53 @@ async function iniciar() {
     ]).catch(() => {});
   }
 
-  // Frontal (base bajo el pelo): costuras de los bordes
-  const mapaFrente = textura(1024, 512, (x, w, h) => {
-    x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
-    x.strokeStyle = "rgba(0,0,0,.4)"; x.lineWidth = 4;
-    linea(x, 3, 0, 3, h); linea(x, w - 3, 0, w - 3, h);
+  // Rejilla: punto de red con agujeros en tresbolillo. La loseta mide PASO de ancho y se repite por toda la copa.
+  const PASO = 0.035;
+  const hilosRed = (x, w, h, color, grosor) => {
+    x.strokeStyle = color; x.lineWidth = grosor; x.lineJoin = "round";
+    // Cada fila es un hilo en zigzag; entre fila y fila se tocan en los nudos y dejan el agujero
+    for (let f = -1; f < 4; f++) {
+      const y0 = f * h / 2, s = f & 1 ? 1 : -1;
+      x.beginPath();
+      for (let k = -1; k <= 5; k++) {
+        const y = y0 + (k & 1 ? s : -s) * h * 0.125;
+        x.lineTo(k * w / 2 - w * 0.13, y); x.lineTo(k * w / 2 + w * 0.13, y);
+      }
+      x.stroke();
+    }
+  };
+  const repetida = (t, rx, ry = rx) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); return t; };
+  const alfaRed = repetida(textura(256, 256, (x, w, h) => { x.fillStyle = "#000"; x.fillRect(0, 0, w, h); hilosRed(x, w, h, "#fff", 50); }), 1 / PASO);
+  const relieveRed = repetida(textura(256, 256, (x, w, h) => {
+    x.fillStyle = "#000"; x.fillRect(0, 0, w, h);
+    for (let k = 0; k < 10; k++) hilosRed(x, w, h, `rgb(${40 + 21 * k},${40 + 21 * k},${40 + 21 * k})`, 50 - 4.6 * k);
+  }), 1 / PASO);
+  // Donde la rejilla va doblada (costuras) se ve el mismo punto, tupido
+  const mapaTupido = repetida(textura(256, 256, (x, w, h) => { x.fillStyle = "#a8a8a8"; x.fillRect(0, 0, w, h); hilosRed(x, w, h, "#fff", 66); }), 1 / PASO, 0.09 / PASO);
+  mapaTupido.colorSpace = THREE.SRGBColorSpace;
+
+  // Tejido de sarga para el forro, la badana, las cintas y el bajo de la visera
+  const sarga = textura(128, 128, (x, w, h) => {
+    x.fillStyle = "#9a9a9a"; x.fillRect(0, 0, w, h);
+    x.lineWidth = 7;
+    for (let k = -8; k < 16; k++) { x.strokeStyle = "#fff"; linea(x, k * 16, h + 4, k * 16 + h + 8, -4); }
     grano(x, w, h);
   });
-  mapaFrente.colorSpace = THREE.SRGBColorSpace;
+  const tejido = (rx, ry) => { const t = repetida(sarga.clone(), rx, ry); t.needsUpdate = true; return t; };
 
-  // Pelo: cada píxel es una hebra de altura aleatoria; cada capa deja ver solo las más largas
-  // Ruido suave y repetible para agrupar hebras en mechones y variar el tono
-  const ruidoSuave = (n) => {
-    const g = Array.from({ length: n * n }, () => Math.random());
-    const at = (i, j) => g[((j % n + n) % n) * n + ((i % n + n) % n)];
-    return (u, v) => {
-      const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
-      const a = at(i, j) + (at(i + 1, j) - at(i, j)) * fu;
-      const b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * fu;
-      return a + (b - a) * fv;
-    };
-  };
-  const mechones = ruidoSuave(48), mechonesFinos = ruidoSuave(160);
-  const texPelo = textura(1024, 1024, (x, w, h) => {
-    const img = x.createImageData(w, h);
-    for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k += 4) {
-      const grupo = 0.45 + 0.35 * mechones((i / w) * 48, (j / h) * 48) + 0.2 * mechonesFinos((i / w) * 160, (j / h) * 160);
-      const v = Math.min(255, Math.pow(Math.random(), 1.3) * grupo * 300);
-      img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
-    }
-    x.putImageData(img, 0, 0);
-  });
-  texPelo.wrapS = texPelo.wrapT = THREE.RepeatWrapping;
-  texPelo.repeat.set(2.4, 0.9);
-
-  // Tono del pelo: zonas algo más claras y oscuras, peinadas hacia abajo
-  const vetas = ruidoSuave(24);
-  const mapaPelo = textura(512, 512, (x, w, h) => {
-    const img = x.createImageData(w, h);
-    for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k += 4) {
-      const v = 205 + 50 * vetas((i / w) * 24, (j / h) * 6);
-      img.data[k] = img.data[k + 1] = img.data[k + 2] = v; img.data[k + 3] = 255;
-    }
-    x.putImageData(img, 0, 0);
-  });
-  mapaPelo.colorSpace = THREE.SRGBColorSpace;
-  mapaPelo.wrapS = mapaPelo.wrapT = THREE.RepeatWrapping;
-
-  // Rejilla: agujeros en tresbolillo, cintas en las costuras y apertura del snapback.
-  // El lienzo cubre 210° de vuelta (ancho) por 90° de altura, por eso los agujeros se dibujan achatados.
-  const COSTURAS = [0, 60 / 210, 0.5, 150 / 210, 1];
-  const ARCO = { cx: 0.5, an: 0.08, alto: 0.21 };  // apertura del snapback: ~7 cm de ancho por ~5 cm de alto
-  const dibujarRejilla = (x, w, h, conAgujeros) => {
-    x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
-    const estira = 1.57, paso = 15, rx = 5;
-    x.fillStyle = conAgujeros ? "#000" : "rgba(0,0,0,.35)";
-    for (let fila = 0, y = 34; y < h - 30; fila++, y += paso / estira) {
-      for (let cx = (fila % 2) * paso / 2; cx < w; cx += paso) {
-        x.beginPath(); x.ellipse(cx, y, rx, rx / estira, 0, 0, Math.PI * 2); x.fill();
-      }
-    }
-    // Cintas sólidas: costuras, base y borde superior
-    x.fillStyle = conAgujeros ? "#fff" : "#f4f4f4";
-    for (const u of COSTURAS) x.fillRect(u * w - 9, 0, 18, h);
-    x.fillRect(0, h - 26, w, 26);
-    x.fillRect(0, 0, w, 26);
-    // Apertura del snapback con ribete
-    const cx = ARCO.cx * w, an = ARCO.an * w, alto = ARCO.alto * h;
-    const arco = () => {
-      x.beginPath();
-      x.moveTo(cx - an, h);
-      x.lineTo(cx - an, h - alto + an * 0.6);
-      x.quadraticCurveTo(cx - an, h - alto, cx, h - alto);
-      x.quadraticCurveTo(cx + an, h - alto, cx + an, h - alto + an * 0.6);
-      x.lineTo(cx + an, h);
-    };
-    x.lineWidth = 34; x.strokeStyle = conAgujeros ? "#fff" : "#f4f4f4"; arco(); x.stroke();
-    if (conAgujeros) { x.fillStyle = "#000"; arco(); x.fill(); }
-    if (!conAgujeros) {
-      x.strokeStyle = "rgba(0,0,0,.3)"; x.lineWidth = 1.5; x.setLineDash([6, 5]);
-      for (const u of COSTURAS) { linea(x, u * w - 6, 26, u * w - 6, h); linea(x, u * w + 6, 26, u * w + 6, h); }
-      linea(x, 0, h - 16, w, h - 16);
-      x.setLineDash([]);
-      grano(x, w, h);
-    }
-  };
-  const mapaRejilla = textura(2048, 512, (x, w, h) => dibujarRejilla(x, w, h, false));
-  mapaRejilla.colorSpace = THREE.SRGBColorSpace;
-  const alfaRejilla = textura(2048, 512, (x, w, h) => dibujarRejilla(x, w, h, true));
-
-  // Cinta interior: "faith in me" impreso en cada costura (vista desde dentro, por eso en espejo).
-  // El lienzo envuelve una esfera: cerca del botón cada píxel mide menos, así que la cinta (y su letra) se
-  // ensanchan en el lienzo para medir lo mismo en todo el recorrido y juntarse arriba, bajo el remache.
+  // Cinta interior: «faith in me» repetido a lo largo
   const texCinta = (fondo, tinta) => {
-    const t = textura(2048, 1024, (x, w, h) => {
-      const ancho = 40, estira = 2.16;
-      const seno = (y) => Math.max(0.035, Math.sin((y / h) * Math.PI / 2));
-      x.font = '600 24px "Dancing Script", cursive';
-      x.textAlign = "left"; x.textBaseline = "middle";
-      for (const grados of [15, 90, 165, 225, 270, 315]) {
-        const cx = (grados / 360) * w;
-        x.fillStyle = fondo;
-        x.beginPath();
-        for (let y = 0; y <= h; y += 4) x.lineTo(cx - ancho / 2 / seno(y), y);
-        for (let y = h; y >= 0; y -= 4) x.lineTo(cx + ancho / 2 / seno(y), y);
-        x.fill();
-        x.fillStyle = tinta;
-        for (let y = 110; y < h - 60; y += 270) {
-          x.save();
-          x.translate(cx, y); x.rotate(Math.PI / 2); x.scale(estira, -1 / seno(y + 110));
-          x.fillText("faith in me", 0, 0);
-          x.restore();
-        }
-      }
+    const t = textura(1024, 200, (x, w, h) => {
+      x.fillStyle = fondo; x.fillRect(0, 0, w, h);
+      grano(x, w, h);
+      x.fillStyle = tinta;
+      x.font = '600 150px "Dancing Script", cursive';
+      x.textAlign = "center"; x.textBaseline = "middle";
+      const ancho = x.measureText("faith in me").width;
+      x.translate(w / 2, h / 2 - 4); x.scale(740 / ancho, 0.92);
+      x.fillText("faith in me", 0, 0);
     });
+    t.wrapS = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
@@ -365,7 +279,7 @@ async function iniciar() {
     const c = document.createElement("canvas");
     c.width = 2048; c.height = 1024;
     const x = c.getContext("2d");
-    const logo = (dx, dy) => x.drawImage(imgLogo, 684 + dx, 410 + dy, 680, 400);
+    const logo = (dx, dy) => x.drawImage(imgLogo, 684 + dx, 566 + dy, 680, 371);
     for (let d = 2; d <= grosor; d += 2) for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) logo(Math.cos(a) * d, Math.sin(a) * d);
     logo(0, 0);
     x.globalCompositeOperation = "source-in";
@@ -378,252 +292,224 @@ async function iniciar() {
     x.filter = "none"; x.drawImage(siluetaLogo(2, "#000"), 0, 0);           // letras: sin pelo, solo el hilo, tan finas como el logo
   });
   // El hilo del logo: misma silueta que las letras del relieve (el parche frontal mide 1024 × 768), con el trazo fino del logo
-  const texLogoBordado = texturasBordado(1024, 768, (x) => x.drawImage(imgLogo, 57, 56, 911, 659), 3, true);
+  const texLogoBordado = texturasBordado(1024, 768, (x) => x.drawImage(imgLogo, 57, 56, 911, 659), 1, true);
 
   /* ---------- Materiales ---------- */
   const blanco = new THREE.Color("#ffffff");
-  const tela = new THREE.MeshStandardMaterial({ map: mapaFrente, roughness: 1 });
-  const forro = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.BackSide });
+  const mate = (o) => new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, ...o });  // vertexColors: sombras de contacto de Blender
+  const tela = mate();  // la piel de debajo del pelo
+  const forro = mate({ bumpMap: tejido(26, 26), bumpScale: 0.6 });
+  const badana = mate({ bumpMap: tejido(8, 5), bumpScale: 0.8 });
+  const bajoVisera = mate({ bumpMap: tejido(10, 10), bumpScale: 0.6 });
+  const ribete = mate({ bumpMap: tejido(20, 2), bumpScale: 0.8, side: THREE.DoubleSide });
+  const cinta = mate({ roughness: 0.8 });
   const rejilla = new THREE.MeshStandardMaterial({
-    map: mapaRejilla, alphaMap: alfaRejilla, alphaTest: 0.5,
-    roughness: 0.75, side: THREE.DoubleSide, ...BORDE,
+    alphaMap: alfaRed, alphaTest: 0.5, bumpMap: relieveRed, bumpScale: 2.5, roughness: 0.55, side: THREE.DoubleSide, ...BORDE,
   });
-  // Rejilla con grosor: segunda capa interior algo más oscura
-  const rejillaInterior = rejilla.clone();
-  const telaVisera = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide });
-  const plastico = new THREE.MeshStandardMaterial({ roughness: 0.35 });
+  const costura = new THREE.MeshStandardMaterial({ map: mapaTupido, bumpMap: mapaTupido, bumpScale: 2, roughness: 0.65, side: THREE.DoubleSide });
+  const hilo = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+  const plastico = new THREE.MeshPhysicalMaterial({ roughness: 0.32, clearcoat: 0.35, clearcoatRoughness: 0.3 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0xe4e4ea, metalness: 0.8, roughness: 0.28, envMapIntensity: 1.6 });
   const bordadoPardo = materialBordado(texPardo, 0.012);
-  const bordadoLogo = materialBordado(texLogoBordado, 0.012);
-  const cinta = new THREE.MeshStandardMaterial({ transparent: true, alphaTest: 0.5, side: THREE.BackSide, roughness: 0.7 });
-  const texBadana = textura(1024, 64, (x, w, h) => {
-    x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
-    x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 2; x.setLineDash([7, 5]);
-    linea(x, 0, 9, w, 9); linea(x, 0, h - 9, w, h - 9);
-    x.setLineDash([]);
-    grano(x, w, h);
-  });
-  texBadana.colorSpace = THREE.SRGBColorSpace;
-  texBadana.wrapS = THREE.RepeatWrapping;
-  texBadana.repeat.set(6, 1);
-  const badana = new THREE.MeshStandardMaterial({ map: texBadana, roughness: 1, side: THREE.BackSide });
+  const bordadoLogo = materialBordado(texLogoBordado, 0.002);
 
-  // Detalle real del pelo, sacado de las fotos de la gorra
-  const texDetalle = await new THREE.TextureLoader().loadAsync("img/texturas/pelo-detalle.png");
-  texDetalle.colorSpace = THREE.SRGBColorSpace;
-  texDetalle.wrapS = texDetalle.wrapT = THREE.RepeatWrapping;
-  texDetalle.repeat.set(8, 4);
-  texDetalle.anisotropy = renderer.capabilities.getMaxAnisotropy();
-
-  // Capas de pelo: de la raíz (oscura) a las puntas (más claras)
-  const CAPAS = 40, LARGO_PELO = 0.13;
-  const materialPelo = (f) => new THREE.MeshPhysicalMaterial({
-    map: texDetalle, alphaMap: texPelo, alphaTest: 0.05 + 0.88 * f,
-    roughness: 1, sheen: f, sheenRoughness: 0.38, envMapIntensity: 0.35, ...BORDE,
-  });
-  // Mechones: hacia dónde se tuerce cada zona de pelo (dos ruidos suaves en rojo y verde)
-  const torcido = ruidoSuave(16), torcido2 = ruidoSuave(16);
-  const mapaFlujo = textura(256, 256, (x, w, h) => {
-    const img = x.createImageData(w, h);
-    for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k += 4) {
-      img.data[k] = 255 * torcido((i / w) * 16, (j / h) * 16);
-      img.data[k + 1] = 255 * torcido2((i / w) * 16, (j / h) * 16);
-      img.data[k + 3] = 255;
-    }
-    x.putImageData(img, 0, 0);
-  });
-  mapaFlujo.wrapS = mapaFlujo.wrapT = THREE.RepeatWrapping;
-
-  // Cada capa desplaza un poco las hebras: cuanto más alta, más se inclinan (peinadas hacia "peinado") y más
-  // se tuercen según su mechón. En el frontal, además, el logo está grabado: el pelo no pasa de la altura
-  // que marca relieveLogo y en el fondo del surco queda en sombra.
-  // El borde de cada hebra: una transición corta y fija
-  const CORTE = `
-  diffuseColor.a = clamp((diffuseColor.a - alphaTest) / 0.12, 0.0, 1.0);
-  if (diffuseColor.a < 0.12) discard;`;
-  const peinar = (m, f, peinado, conLogo) => {
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, {
-        alturaCapa: { value: f }, peinado: { value: new THREE.Vector2(...peinado) },
-        mapaFlujo: { value: mapaFlujo }, relieveLogo: { value: relieveLogo },
-      });
-      sh.vertexShader = "varying vec2 vUvPelo;\n" + sh.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\n  vUvPelo = uv;");
-      sh.fragmentShader = "uniform float alturaCapa;\nuniform vec2 peinado;\nuniform sampler2D mapaFlujo, relieveLogo;\nvarying vec2 vUvPelo;\n" +
-        sh.fragmentShader
-          .replace("#include <alphamap_fragment>", `
-  vec2 mechon = texture2D(mapaFlujo, vUvPelo * vec2(6.0, 3.0)).rg - 0.5;
-  diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv + alturaCapa * alturaCapa * (peinado + mechon * 0.9) * 0.08).g;
-  // Cada hebra con su tono: unas más claras y otras en sombra, para que se lean sueltas
-  float hebra = texture2D(alphaMap, vAlphaMapUv + alturaCapa * alturaCapa * (peinado + mechon * 0.9) * 0.08 + 0.37).g;
-  diffuseColor.rgb *= 0.55 + 0.9 * hebra;`)
-          .replace("#include <alphatest_fragment>", conLogo ? `
-  // Cada capa cae un poco (position.y): el hueco se busca algo más abajo para que coincida con el bordado
-  float relieve = texture2D(relieveLogo, vUvPelo - vec2(0.0, 0.026 * alturaCapa * alturaCapa)).r;
-  if (alturaCapa > relieve) diffuseColor.a = 0.0;
-  diffuseColor.rgb *= 0.5 + 0.5 * smoothstep(0.05, 0.75, relieve);
-${CORTE}` : CORTE);
-    };
-    m.customProgramCacheKey = () => (conLogo ? "pelo-frente" : "pelo-visera");
-    return m;
+  /* ---------- Pelo: hebras de verdad ---------- */
+  // Cada hebra es una tira fina que nace en la piel, se curva hacia donde marca el peinado hecho en Blender (_COMB)
+  // y mira siempre a la cámara. Se dibujan todas de una vez (instancias).
+  const LARGO_PELO = 0.12;
+  const movilPelo = matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 600;
+  const HEBRAS = movilPelo ? 80000 : 220000;
+  const TRAMOS = 3;
+  const hebraUni = {
+    tiempo: { value: 0 }, ojoLocal: { value: new THREE.Vector3() }, grosor: { value: movilPelo ? 0.0068 : 0.0043 }, pixel: { value: 0.001 },
+    raiz: { value: new THREE.Color() }, punta: { value: new THREE.Color() }, brillo: { value: new THREE.Color() },
+    luzPelo: { value: new THREE.Vector3() }, luzPelo2: { value: new THREE.Vector3() },
   };
-  // En el frontal el pelo cae hacia abajo (v baja); en la visera, hacia la punta (v sube)
-  const pelos = Array.from({ length: CAPAS }, (_, k) => { const f = (k + 1) / CAPAS; return { f, m: peinar(materialPelo(f), f, [0.15, 1], true) }; });
-  const pelosVisera = pelos.map(({ f }) => ({ f, m: peinar(materialPelo(f), f, [0, -1.6], false) }));
+
+  // Altura del pelo en el logo: 0 = letra, 1 = pelo entero
+  const lienzoLogo = relieveLogo.image, datosLogo = lienzoLogo.getContext("2d").getImageData(0, 0, 2048, 1024).data;
+  const alturaLogo = (u, v) => {
+    const i = Math.min(2047, Math.max(0, Math.round(u * 2047))), j = Math.min(1023, Math.max(0, Math.round((1 - v) * 1023)));
+    return datosLogo[(j * 2048 + i) * 4] / 255;
+  };
+
+  // Azar repetible: la gorra sale igual en cada visita
+  let semilla = 7;
+  const azar = () => { semilla = (semilla * 1664525 + 1013904223) >>> 0; return semilla / 4294967296; };
+  const picado = (a, b, c) => { const n = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return n - Math.floor(n); };
+  const oleaje = (p, k) => Math.sin(p.x * 5.1 + k) * Math.cos(p.y * 4.3 - k * 1.7) + 0.6 * Math.sin(p.z * 9.7 + p.x * 7.3 + k * 2.1);
+
+  async function plantar(lista) {
+    // Reparto por superficie: cuántas hebras le tocan a cada triángulo
+    const areas = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    let total = 0;
+    for (const { g, densidad } of lista) {
+      const ix = g.index.array, pos = g.attributes.position;
+      for (let t = 0; t < ix.length; t += 3) {
+        a.fromBufferAttribute(pos, ix[t]); b.fromBufferAttribute(pos, ix[t + 1]); c.fromBufferAttribute(pos, ix[t + 2]);
+        total += b.sub(a).cross(c.sub(a)).length() * densidad;
+        areas.push(total);
+      }
+    }
+    const raices = new Float32Array(HEBRAS * 3), normales = new Float32Array(HEBRAS * 3), puntas = new Float32Array(HEBRAS * 3), datos = new Float32Array(HEBRAS * 4);
+    const desde = []; let acum = 0;
+    for (const l of lista) { desde.push(acum); acum += l.g.index.count / 3; }
+    const P = new THREE.Vector3(), N = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Vector3(), M = new THREE.Vector3();
+    const GRUPO = 0.052, centros = new Map();
+    const centro = (i, j, k) => {
+      const clave = (i + 64) * 16384 + (j + 64) * 128 + k + 64;
+      let c = centros.get(clave);
+      if (!c) centros.set(clave, c = new THREE.Vector3((i + picado(i, j, k)) * GRUPO, (j + picado(j, k, i)) * GRUPO, (k + picado(k, i, j)) * GRUPO));
+      return c;
+    };
+    let n = 0, pausa = performance.now();
+    for (let intento = 0; n < HEBRAS && intento < HEBRAS * 1.6; intento++) {
+      // Por tandas, para no congelar la página mientras se prepara
+      if (intento % 2000 === 0 && performance.now() - pausa > 12) { await new Promise((ok) => setTimeout(ok)); pausa = performance.now(); }
+      const x = azar() * total;
+      let lo = 0, hi = areas.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (areas[m] < x) lo = m + 1; else hi = m; }
+      let k = lista.length - 1; while (lo < desde[k]) k--;
+      const { g, logo } = lista[k], at = g.attributes, ix = g.index.array, t = (lo - desde[k]) * 3;
+      let p = azar(), q = azar(); if (p + q > 1) { p = 1 - p; q = 1 - q; }
+      const w = [1 - p - q, p, q], mezclar = (atr, fn) => w[0] * atr[fn](ix[t]) + w[1] * atr[fn](ix[t + 1]) + w[2] * atr[fn](ix[t + 2]);
+      P.set(mezclar(at.position, "getX"), mezclar(at.position, "getY"), mezclar(at.position, "getZ"));
+      N.set(mezclar(at.normal, "getX"), mezclar(at.normal, "getY"), mezclar(at.normal, "getZ")).normalize();
+      D.set(mezclar(at._comb, "getX"), mezclar(at._comb, "getY"), mezclar(at._comb, "getZ")).normalize();
+      let largo = mezclar(at._largo, "getX") * LARGO_PELO * (0.72 + 0.4 * azar());
+      let hueco = 1;
+      if (logo) {
+        const u = mezclar(at.uv, "getX"), v = mezclar(at.uv, "getY");
+        hueco = alturaLogo(u, v);
+        if (hueco < 0.03) continue;                         // sobre las letras no nace pelo
+        // Ni cae encima: la hebra se queda corta si más abajo hay una letra
+        for (let s = 1; s <= 6; s++) if (alturaLogo(u, v - s * 0.011) < 0.03) { largo *= 0.24 + 0.12 * s; break; }
+        largo *= 0.35 + 0.65 * hueco;
+      }
+      // Mechones: las puntas se juntan hacia el centro de su grupo
+      let mejor = 1e9;
+      const ci = Math.floor(P.x / GRUPO), cj = Math.floor(P.y / GRUPO), ck = Math.floor(P.z / GRUPO);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -1; l <= 1; l++) {
+        const c = centro(ci + i, cj + j, ck + l), d = c.distanceToSquared(P); if (d < mejor) { mejor = d; M.copy(c); }
+      }
+      M.sub(P); M.addScaledVector(N, -M.dot(N));
+      const lado = Q.crossVectors(N, D);
+      D.addScaledVector(lado, 0.16 * oleaje(P, 1.3) + 0.34 * (azar() - 0.5)).normalize();
+      const alza = 0.40 + 0.10 * oleaje(P, 4.2) + 0.22 * (azar() - 0.5);
+      // Punta de la hebra respecto a la raíz
+      D.multiplyScalar(largo * 0.88).addScaledVector(N, largo * alza).addScaledVector(M, 0.28 * largo / LARGO_PELO);
+      P.toArray(raices, n * 3); N.toArray(normales, n * 3); D.toArray(puntas, n * 3);
+      const sombra = at.color ? mezclar(at.color, "getX") : 1;
+      datos.set([azar(), 0.5 + 0.5 * Math.max(-1, Math.min(1, oleaje(P, 2.6))), sombra * (0.3 + 0.7 * hueco), largo], n * 4);
+      n++;
+    }
+    const tira = new THREE.InstancedBufferGeometry();
+    const vert = [], idx = [];
+    for (let i = 0; i < TRAMOS; i++) vert.push(-1, i / TRAMOS, 0, 1, i / TRAMOS, 0);
+    vert.push(0, 1, 0);
+    for (let i = 0; i < TRAMOS - 1; i++) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    const u = (TRAMOS - 1) * 2; idx.push(u, u + 1, u + 2);
+    tira.setAttribute("position", new THREE.Float32BufferAttribute(vert, 3));
+    tira.setAttribute("normal", new THREE.Float32BufferAttribute(new Float32Array(vert.length).fill(0.577), 3));
+    tira.setIndex(idx);
+    const inst = (nombre, arr, t) => tira.setAttribute(nombre, new THREE.InstancedBufferAttribute(arr.subarray(0, n * t), t));
+    inst("raizPos", raices, 3); inst("raizNor", normales, 3); inst("puntaDir", puntas, 3); inst("hebra", datos, 4);
+    tira.instanceCount = n;
+    return tira;
+  }
+
+  const materialHebra = new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.55, side: THREE.DoubleSide });
+  materialHebra.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, hebraUni);
+    sh.vertexShader = `
+      attribute vec3 raizPos, raizNor, puntaDir; attribute vec4 hebra;
+      uniform float tiempo, grosor, pixel; uniform vec3 ojoLocal;
+      varying float vT; varying vec4 vHebra; varying vec3 vTang;
+      ` + sh.vertexShader
+      .replace("#include <beginnormal_vertex>", `
+      float t = position.y;
+      float alto = dot(puntaDir, raizNor);
+      vec3 caida = puntaDir - raizNor * alto;
+      // Sube primero y se tumba después
+      vec3 eje = raizPos + raizNor * alto * (1.7 * t - 0.7 * t * t) + caida * (0.35 * t + 0.65 * t * t);
+      vec3 tang = normalize(raizNor * alto * (1.7 - 1.4 * t) + caida * (0.35 + 1.3 * t));
+      eje.x += sin(tiempo * 1.4 + raizPos.y * 5.0 + hebra.x * 1.5) * 0.0045 * t * t;
+      vec3 ojo = ojoLocal - eje;
+      float lejos = length(ojo); ojo /= lejos;
+      vec3 costado = normalize(cross(tang, ojo));
+      // Nunca más fina que un píxel: así no parpadea
+      float ancho = max(grosor * (0.7 + 0.6 * hebra.x), pixel * lejos) * (1.0 - 0.75 * t * t) * 0.5;
+      vec3 redonda = normalize(cross(costado, tang));
+      vec3 objectNormal = normalize(raizNor * 1.0 + redonda * 0.55 + costado * (position.x * 0.35 + (hebra.x - 0.5) * 0.5));
+      vT = t; vHebra = hebra; vTang = normalize(normalMatrix * tang);`)
+      .replace("#include <begin_vertex>", "vec3 transformed = eje + costado * position.x * ancho;\n      // Las hebras de la cara de atrás no se ven: se quitan antes de dibujarlas\n      if (dot(raizNor, normalize(ojoLocal - raizPos)) < -0.45) transformed = raizPos;");
+    sh.fragmentShader = `
+      uniform vec3 raiz, punta, brillo, luzPelo, luzPelo2;
+      varying float vT; varying vec4 vHebra; varying vec3 vTang;
+      ` + sh.fragmentShader
+      .replace("#include <color_fragment>", `
+      float tono = 0.62 + 0.66 * vHebra.x * vHebra.x + 0.22 * (vHebra.y - 0.5);
+      diffuseColor.rgb = mix(raiz, punta, smoothstep(0.0, 0.85, vT)) * tono * mix(vHebra.z, 1.0, 0.35 * vT);`)
+      .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n normal = normalize(vNormal);")
+      .replace("#include <opaque_fragment>", `
+      // Brillo de pelo: una banda a lo largo de la hebra, no un punto
+      vec3 T = normalize(vTang + normalize(vNormal) * (vHebra.x - 0.5) * 0.35), V = normalize(vViewPosition);
+      float b1 = dot(T, normalize(luzPelo + V)), b2 = dot(T, normalize(luzPelo2 + V));
+      float banda = pow(max(0.0, 1.0 - b1 * b1), 18.0) * max(0.0, dot(normal, luzPelo) + 0.25) + 0.7 * pow(max(0.0, 1.0 - b2 * b2), 18.0) * max(0.0, dot(normal, luzPelo2) + 0.1);
+      outgoingLight += brillo * banda * vT * vHebra.z * (0.4 + 0.9 * vHebra.x);
+      #include <opaque_fragment>`);
+  };
 
   function pintar(p) {
-    const pelo = new THREE.Color(p.hex);
-    tela.color.copy(pelo).multiplyScalar(0.45);
-    telaVisera.color.copy(pelo).multiplyScalar(0.78);
-    for (const { f, m } of [...pelos, ...pelosVisera]) {
-      m.color.copy(pelo).multiplyScalar(0.38 + 0.72 * f);  // raíz oscura, puntas con luz
-      m.sheenColor.copy(pelo).lerp(blanco, 0.45);
-    }
-    bordadoPardo.sheenColor.set(p.hilo);
+    const pelo = new THREE.Color(p.hex), negra = p.id === "negro";
+    tela.color.copy(pelo).multiplyScalar(negra ? 0.3 : 0.25);
+    hebraUni.raiz.value.copy(pelo).multiplyScalar(negra ? 0.25 : 0.2);
+    hebraUni.punta.value.copy(pelo).multiplyScalar(negra ? 0.9 : 0.74);
+    hebraUni.brillo.value.copy(negra ? new THREE.Color("#5c595b") : pelo.clone().lerp(blanco, 0.45)).multiplyScalar(negra ? 0.7 : 0.2);
     // Logo bordado en el tono de la gorra; en la negra, un hilo negro con brillo para que se lea
-    const negra = p.id === "negro";
-    bordadoLogo.color.copy(negra ? new THREE.Color("#2c2c31") : pelo.clone().multiplyScalar(0.98));
-    bordadoLogo.sheenColor.copy(negra ? new THREE.Color("#8e8e98") : bordadoLogo.color.clone().lerp(blanco, 0.35));
-    bordadoLogo.sheen = negra ? 1 : 0.45;
-    bordadoLogo.roughness = negra ? 0.42 : 0.5;
-    bordadoLogo.specularIntensity = negra ? 0.8 : 0.6;
+    bordadoLogo.color.copy(negra ? new THREE.Color("#2b2a2b") : pelo.clone().multiplyScalar(0.5));
+    bordadoLogo.sheenColor.copy(negra ? new THREE.Color("#8f8c8e") : pelo.clone().lerp(blanco, 0.2));
+    bordadoLogo.sheen = negra ? 1 : 0.3;
+    bordadoLogo.roughness = negra ? 0.42 : 0.6;
+    bordadoPardo.color.set(p.hilo).lerp(new THREE.Color("#ffd3de"), negra ? 0 : 0.45); bordadoPardo.sheenColor.copy(bordadoPardo.color);
     rejilla.color.set(p.rejilla);
-    rejillaInterior.color.set(p.rejilla).multiplyScalar(0.6);
-    plastico.color.set(p.rejilla).multiplyScalar(0.9);
-    bordadoPardo.color.set(p.hilo);
+    costura.color.set(p.rejilla);
+    ribete.color.set(p.rejilla).multiplyScalar(0.95);
+    hilo.color.set(p.rejilla).multiplyScalar(negra ? 1.6 : 1.05);
+    plastico.color.set(p.rejilla).multiplyScalar(0.95);
     forro.color.set(p.forro);
-    badana.color.set(p.forro).multiplyScalar(0.85);
+    badana.color.set(p.forro).multiplyScalar(0.92);
+    bajoVisera.color.set(p.forro).multiplyScalar(0.95);
     cinta.map = cintas[p.id];
     cinta.needsUpdate = true;
   }
 
   /* ---------- Modelo de la gorra ---------- */
   const gorra = new THREE.Group();
-  gorra.scale.x = 0.97;  // de lado a lado, apenas más estrecha que una gorra normal
-
-  const sombra = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
-  const capasPelo = [];  // para mover el pelo un poco en cada fotograma
-  const copa = new THREE.Group();
-  copa.scale.set(1, ALTO, 1.08);
-  const geoFrente = casco(1, ...tramoFrente);
-  copa.add(
-    sombra(new THREE.Mesh(geoFrente, tela)),
-    new THREE.Mesh(geoFrente, forro),
-    sombra(new THREE.Mesh(casco(1, ...tramoRejilla), rejilla)),
-    new THREE.Mesh(casco(0.986, ...tramoRejilla), rejillaInterior),
-    sombra(new THREE.Mesh(parche(1.006, 344, 60, 70, 36), bordadoPardo)),
-    // El bordado, pegado al fondo del hueco: si quedara más alto, desde arriba se vería el hueco asomando debajo
-    Object.assign(new THREE.Mesh(parche(1.003, 90, 56, 53.5, 41), bordadoLogo), { receiveShadow: true }),
-    new THREE.Mesh(casco(0.994, 0, Math.PI * 2), cinta),
-  );
-  for (const { f, m } of pelos) {
-    const capa = new THREE.Mesh(casco(1 + LARGO_PELO * f, ...tramoFrente), m);
-    capa.position.y = -0.03 * f * f;  // el pelo cae, peinado hacia abajo
-    capa.receiveShadow = true; capa.userData.pelo = true;
-    copa.add(capa);
-    capasPelo.push({ capa, f });
-  }
-  // Botón de arriba, forrado del mismo terciopelo: media esfera apoyada en la copa, sin asomar por dentro
-  for (let k = 0; k < 8; k++) {
-    const boton = new THREE.Mesh(new THREE.SphereGeometry(0.07 + 0.008 * k, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-      pelosVisera[Math.min(CAPAS - 1, k * 4)].m);
-    boton.position.y = 0.995;
-    boton.scale.y = 0.8;
-    copa.add(boton);
-  }
-  // Por dentro, donde se juntan las cintas: el remache metálico que sujeta el botón (cabeza abombada y arandela)
-  const metal = new THREE.MeshStandardMaterial({ color: 0xe4e4ea, metalness: 0.7, roughness: 0.35, envMapIntensity: 1.6 });
-  const arandela = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.006, 32), metal);
-  arandela.position.y = 0.989;
-  const cabeza = new THREE.Mesh(new THREE.SphereGeometry(0.03, 32, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), metal);
-  cabeza.position.y = 0.987;
-  cabeza.scale.y = 0.5;
-  copa.add(arandela, cabeza);
-  gorra.add(copa);
-
-  // Badana: la cinta interior del contorno
-  const geoBadana = new THREE.CylinderGeometry(0.985, 0.985, 0.11, 96, 1, true);
-  const anillo = new THREE.Mesh(geoBadana, badana);
-  anillo.position.y = 0.055;
-  anillo.scale.z = 1.08;
-  gorra.add(anillo);
-
-  // Visera curva: superficie superior, inferior y canto
-  const puntoVisera = (s, t, y0) => {
-    const a = s * 1.25;
-    const largo = 0.86 * Math.pow(Math.max(0, Math.cos(a * 1.24)), 0.65);
-    const x = Math.sin(a) * (1 + largo * t * 0.32);
-    const z = Math.cos(a) * 1.08 + largo * t;
-    // La caída es proporcional a lo que sobresale: en los extremos (casi sin visera) no baja
-    return [x, y0 - (0.12 + 0.36 * x * x) * t * (largo / 0.86), z];
-  };
-  function geometriaVisera() {
-    const S = 72, T = 18, grosor = 0.045, punto = puntoVisera;
-    const pos = [], uv = [], idx = [];
-    const superficie = (y0) => {
-      const base = pos.length / 3;
-      for (let j = 0; j <= T; j++) for (let i = 0; i <= S; i++) {
-        pos.push(...punto((i / S) * 2 - 1, j / T, y0));
-        uv.push(i / S, j / T);
-      }
-      for (let j = 0; j < T; j++) for (let i = 0; i < S; i++) {
-        const a = base + j * (S + 1) + i, b = a + 1, c = a + S + 1, d = c + 1;
-        idx.push(a, c, b, b, c, d);
-      }
-      return base;
-    };
-    const arriba = superficie(0), abajo = superficie(-grosor);
-    for (let i = 0; i < S; i++) {
-      const a = arriba + T * (S + 1) + i, c = abajo + T * (S + 1) + i;
-      idx.push(a, a + 1, c, a + 1, c + 1, c);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  }
-  const geoVisera = geometriaVisera();
-  gorra.add(sombra(new THREE.Mesh(geoVisera, telaVisera)));
-  for (const { f, m } of pelosVisera) {
-    const capa = new THREE.Mesh(geoVisera, m);
-    capa.position.y = LARGO_PELO * 0.75 * f;
-    capa.receiveShadow = true; capa.userData.pelo = true;
-    gorra.add(capa);
-  }
-
-  // Snapback de plástico: la tira izquierda (por fuera) tiene una fila de agujeros y la derecha (por dentro),
-  // pivotes que asoman por esos agujeros. Ángulos medidos desde el centro de la nuca; la apertura va de -0,31 a 0,31.
-  const Y_CIERRE = 0.09;
-  const enCierre = (a, r) => new THREE.Vector3(Math.sin(a) * r, Y_CIERRE, -Math.cos(a) * r * 1.08);
-  const hacia = (a) => new THREE.Vector3(Math.sin(a), 0, -Math.cos(a) / 1.08).normalize();
-  const rectRedondo = (g, h, r) => {
-    const f = new THREE.Shape();
-    f.moveTo(-g, -h + r); f.lineTo(-g, h - r); f.quadraticCurveTo(-g, h, -g + r, h);
-    f.lineTo(g - r, h); f.quadraticCurveTo(g, h, g, h - r); f.lineTo(g, -h + r);
-    f.quadraticCurveTo(g, -h, g - r, -h); f.lineTo(-g + r, -h); f.quadraticCurveTo(-g, -h, -g, -h + r);
-    return f;
-  };
-  const tiraCurva = (a0, a1, r) => {
-    const camino = new THREE.CatmullRomCurve3(Array.from({ length: 24 }, (_, k) => enCierre(a0 + (a1 - a0) * k / 23, r)));
-    // La sección se extruye con su eje X en vertical y el Y hacia fuera: 1,6 de alto × 0,14 de grosor
-    return new THREE.ExtrudeGeometry(rectRedondo(0.08, 0.007, 0.006), { steps: 60, extrudePath: camino, bevelEnabled: false });
-  };
-  const R_FUERA = 1.004, R_DENTRO = 0.992;
-  gorra.add(sombra(new THREE.Mesh(tiraCurva(-0.36, 0.1, R_FUERA), plastico)));    // tira con agujeros
-  gorra.add(sombra(new THREE.Mesh(tiraCurva(0.36, -0.16, R_DENTRO), plastico)));  // tira con pivotes
-
-  const agujero = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1 });
-  const geoAgujero = new THREE.CylinderGeometry(0.026, 0.026, 0.002, 24).rotateX(Math.PI / 2);
-  const geoPivote = new THREE.CylinderGeometry(0.021, 0.026, 0.016, 24).rotateX(Math.PI / 2);
-  const ponerEn = (geo, mat, a, r) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.copy(enCierre(a, r));
-    m.lookAt(m.position.clone().add(hacia(a)));
+  const poner = (nombre, mat, proyecta = true) => {
+    const m = new THREE.Mesh(pieza[nombre], mat);
+    m.castShadow = proyecta; m.receiveShadow = true;
     gorra.add(m);
+    return m;
   };
-  for (const a of [-0.24, -0.135]) ponerEn(geoAgujero, agujero, a, R_FUERA + 0.0075);          // agujeros libres
-  for (const a of [-0.03, 0.075]) ponerEn(geoPivote, plastico, a, R_FUERA + 0.012);            // pivotes encajados
-  for (const a of [0.18, 0.285]) ponerEn(geoPivote, plastico, a, R_DENTRO + 0.012);            // pivotes sueltos
+  poner("frente", tela); poner("visera", tela); poner("boton", tela);
+  poner("forro", forro, false); poner("visera_bajo", bajoVisera); poner("badana", badana, false); poner("cintas", cinta, false);
+  poner("rejilla", rejilla); poner("rejilla_doble", rejilla, false); poner("costuras", costura); poner("ribetes", ribete);
+  poner("puntadas", hilo, false); poner("cierre", plastico); poner("remache", metal, false);
+  poner("bordado_pardo", bordadoPardo); poner("bordado_logo", bordadoLogo, false);
+
+  const pelaje = new THREE.Mesh(await plantar([
+    { g: pieza.frente, densidad: 1, logo: true }, { g: pieza.visera, densidad: 1 }, { g: pieza.boton, densidad: 1.5 },
+  ]), materialHebra);
+  pelaje.receiveShadow = true; pelaje.frustumCulled = false; pelaje.userData.pelo = true;
+  gorra.add(pelaje);
+
+  // Punto de la copa a partir de la vuelta y la altura, en grados (para colocar las notas)
+  const enCopa = (phi, theta, r = 1) => {
+    const f = phi * Math.PI / 180, t = theta * Math.PI / 180;
+    const x = -Math.cos(f) * Math.sin(t), y = Math.cos(t), z = Math.sin(f) * Math.sin(t), medio = y * (1 - y);
+    return new THREE.Vector3(x * (1 + 0.12 * medio) * r * 0.97, Math.pow(y, 0.8) * (1 + 0.1 * z) * r * 1.12, z * (1 + 0.4 * Math.max(0, z) * medio) * r * 1.08);
+  };
 
   // Jerarquía: flotación → inclinación → giro → gorra centrada
   gorra.position.set(0, -0.42, -0.35);
@@ -635,11 +521,11 @@ ${CORTE}` : CORTE);
   /* ---------- Puntos de anclaje de las notas (coordenadas de la gorra) ---------- */
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const anclas = {
-    logo:    { pos: enCopa(90, 52, 1 + LARGO_PELO), normal: V(0, 0.5, 0.87).normalize() },
+    logo:    { pos: enCopa(90, 60, 1.08), normal: V(0, 0.5, 0.87).normalize() },
     rejilla: { pos: enCopa(-8, 72),         normal: V(-0.9, 0.3, 0.2).normalize() },
     cierre:  { pos: V(-0.03, 0.09, -1.1), normal: V(0, 0, -1) },
     dentro:  { pos: enCopa(90, 40, 0.99),   normal: V(0, -0.7, -0.7).normalize() },
-    visera:  { pos: V(...puntoVisera(0.25, 0.75, LARGO_PELO * 0.75)), normal: V(0, 1, 0.15).normalize() },
+    visera:  { pos: V(0.32, -0.02, 1.68), normal: V(0, 1, 0.15).normalize() },
   };
 
   const NS = "http://www.w3.org/2000/svg";
@@ -713,7 +599,7 @@ ${CORTE}` : CORTE);
     const ao = new GTAOPass(escena, camara, 1, 1);
     ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1, scale: 1.2, samples: 16 });
     ao.blendIntensity = 0.85;
-    // El pelo no entra en el cálculo de sombras de contacto: son 80 capas que se dibujaban dos veces
+    // El pelo no entra en el cálculo de sombras de contacto: ya trae las suyas y dibujarlo dos veces es caro
     const ver = ao.overrideVisibility.bind(ao), dejar = ao.restoreVisibility.bind(ao);
     ao.overrideVisibility = () => { ver(); escena.traverse((o) => { if (o.userData.pelo) { o.userData.v = o.visible; o.visible = false; } }); };
     ao.restoreVisibility = () => { dejar(); escena.traverse((o) => { if (o.userData.pelo) o.visible = o.userData.v; }); };
@@ -797,12 +683,32 @@ ${CORTE}` : CORTE);
   const posCam = curvaCamara.getPoint(0), mira = curvaMira.getPoint(0);
   const objCam = new THREE.Vector3(), objMira = new THREE.Vector3(), tmp = new THREE.Vector3();
   const reloj = new THREE.Clock();
+
+  // Si el aparato va justo, menos hebras pero más gruesas: se ve casi igual y va fluido.
+  // Si quitar hebras no lo acelera, el freno no era el pelo (otro programa, ahorro de batería): se devuelven y no se toca más.
+  let antes = 0, suma = 0, medidos = 0, rebajas = 0, previa = 0, fijo = false;
+  const densidad = (k) => {
+    pelaje.geometry.instanceCount = Math.round(pelaje.geometry.instanceCount * k);
+    hebraUni.grosor.value /= Math.sqrt(k);
+  };
+  function aligerar(ahora) {
+    const dt = ahora - antes; antes = ahora;
+    if (fijo || dt > 250) return;
+    medidos++; suma += dt;
+    if (medidos < 50) return;
+    const media = suma / medidos;
+    medidos = suma = 0;
+    if (previa && media > previa * 0.88) { densidad(1 / 0.6); fijo = true; return; }
+    previa = 0;
+    if (media > 26 && rebajas < 3) { previa = media; rebajas++; densidad(0.6); }
+  }
   let pAnterior = 0, inclina = 0;
 
   function bucle() {
     requestAnimationFrame(bucle);
     if (!visible) return;
     const p = progreso();
+    if (p > 0.08) aligerar(performance.now());
     const t = reloj.getElapsedTime();
 
     // Cámara sobre la ruta, suavizada
@@ -839,7 +745,12 @@ ${CORTE}` : CORTE);
     inclinacion.rotation.x = inclina;
     pivote.position.y = Math.sin(t * 1.1) * 0.03 * lejos;
     // El pelo se mece un poco: las puntas más que la raíz
-    for (const { capa, f } of capasPelo) capa.position.x = Math.sin(t * 1.4 + f * 1.5) * 0.004 * f * f;
+    hebraUni.tiempo.value = t;
+    pivote.updateMatrixWorld();
+    gorra.worldToLocal(hebraUni.ojoLocal.value.copy(camara.position));
+    hebraUni.pixel.value = 2 * Math.tan(camara.fov * Math.PI / 360) / (lienzo.clientHeight * (composer ? Math.min(devicePixelRatio, 1.5) : renderer.getPixelRatio()));
+    hebraUni.luzPelo.value.copy(luz.position).transformDirection(camara.matrixWorldInverse);
+    hebraUni.luzPelo2.value.copy(contraluz.position).transformDirection(camara.matrixWorldInverse);
 
     // ¿Está la cámara dentro de la copa? (elipsoide con centro en la base)
     const r = Math.hypot(posCam.x, (posCam.y + 0.35) / 0.9, (posCam.z + 0.35) / 1.08);

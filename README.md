@@ -6,7 +6,8 @@ Web de la marca de gorras PardoHT: intro en 3D que vuela alrededor y dentro de l
 - `index.html` — estructura de la página.
 - `estilos.css` — estilos.
 - `script.js` — catálogo (nombre, precio, colores, fotos), galería, carrito y cuenta atrás.
-- `intro3d.js` — gorra 3D (Three.js) y el recorrido de cámara del scroll.
+- `intro3d.js` — gorra 3D (Three.js): materiales, pelo hebra a hebra y el recorrido de cámara del scroll.
+- `3d/gorra.glb` — modelo de la gorra que carga la web, hecho en Blender. No se edita a mano: sale de `herramientas/gorra_blender.py`.
 - `prueba-3d.html`, `prueba3d.js` — página de prueba vieja (30 oct), pendiente de quitar.
 - `img/` — logo, fotos de producto (`img/fotos/`, en WebP para la web y JPG de respaldo), favicons (`img/favicon/`) e imagen para redes (`og-pardoht.jpg`).
 - `privacidad.html`, `condiciones.html` y `legal.js` — páginas legales (borradores) y su script.
@@ -23,6 +24,14 @@ Web de la marca de gorras PardoHT: intro en 3D que vuela alrededor y dentro de l
 - Emails (acceso anticipado y ventana del 10%): están escondidos mientras `EMAILS_URL` esté vacía en `script.js`, porque no hay servicio que los guarde. Al ponerla, vuelven a salir solos.
 - Fotos nuevas: además de `img/fotos/`, hacer la miniatura de 240 px en `img/fotos/mini/` con el mismo nombre (la usan la galería y el carrito).
 - Recorrido de la cámara: lista `RUTA` en `intro3d.js`.
+
+## Cambiar el modelo 3D
+Las medidas (copa, visera, costuras, cierre, peinado del pelo) están en `herramientas/gorra_blender.py`. Con Blender 5.3:
+```bash
+blender -b --factory-startup -P herramientas/gorra_blender.py -- 3d/gorra-cruda.glb 3d/gorra.blend
+node herramientas/comprimir-gorra.mjs
+```
+La cantidad, el largo y el grosor del pelo están en `intro3d.js` (`HEBRAS`, `LARGO_PELO`, `grosor`). En aparatos lentos baja solo.
 
 ## Verla en local
 ```bash
